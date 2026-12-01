@@ -397,7 +397,9 @@ function renderGame() {
   }
   lastFxSeq = cur.fxSeq || 0;
 
-  const nextPlayer = cur.trade?.to || cur.auction?.left?.[cur.auction.idx] || active;
+  // Wer Schulden hat, muss als Nächstes handeln — im lokalen Modus wandert das Gerät zu ihm
+  const debtor = cur.order.find(p => cur.mustRaise && cur.mustRaise[p] !== undefined && !cur.out[p]);
+  const nextPlayer = cur.trade?.to || cur.auction?.left?.[cur.auction.idx] || debtor || active;
   const handoff = local && myPid && myPid !== nextPlayer && cur.status !== 'finished';
   if (local && !isAnimating && cur.status !== 'finished') myPid = nextPlayer;
   $('table-mode').textContent = local ? 'An einem Gerät' : 'Raum ' + roomCode;
@@ -491,8 +493,8 @@ function renderTurn() {
   if (playing && !cur.auction && !cur.trade && raising) {
     buttons.forEach(hide);
     title = 'Du musst Geld auftreiben';
-    hint = 'Verkaufe Gebäude oder nimm eine Hypothek auf, um deine Schulden zu begleichen.';
-    show('btn-manage'); show('btn-bankrupt');
+    hint = 'Nimm eine Hypothek auf, verkaufe Gebäude oder handele — oder erkläre Konkurs.';
+    show('btn-manage'); show('btn-trade'); show('btn-bankrupt');
   }
   if (isAnimating) hint = 'Die Figur zieht …';
   else if (!local && !connected) hint = 'Verbindung zum Spielraum wird hergestellt …';

@@ -230,8 +230,10 @@ const Mono = (() => {
 
   function checkBankrupt(st, debtor, creditor) {
     if (!debtor || st.money[debtor] >= 0) return;
-    if (totalAssets(st, debtor) >= 0) { st.mustRaise = st.mustRaise || {}; st.mustRaise[debtor] = creditor || 'bank'; return; }
-    declareBankrupt(st, debtor, creditor);
+    // Kein automatischer Bankrott: Der Spieler darf immer erst Geld auftreiben
+    // (Hypothek, Gebäude verkaufen, handeln) und entscheidet selbst über Konkurs.
+    st.mustRaise = st.mustRaise || {};
+    st.mustRaise[debtor] = creditor || 'bank';
   }
   function totalAssets(st, pid) {
     let v = st.money[pid];
@@ -297,12 +299,12 @@ const Mono = (() => {
     if (pid !== me) {
       // Wer Geld auftreiben muss, darf das auch außerhalb seines Zugs
       if (st.mustRaise[pid] === undefined) return { ok: false, err: 'Nicht dein Zug' };
-      if (!['mortgage', 'sellhouse', 'unmortgage', 'bankrupt'].includes(a.t))
+      if (!['mortgage', 'sellhouse', 'unmortgage', 'bankrupt', 'trade'].includes(a.t))
         return { ok: false, err: 'Du musst erst Geld auftreiben.' };
     }
-    // Während offener Schulden nur Geld auftreiben oder Konkurs
-    if (st.mustRaise[pid] !== undefined && !['mortgage', 'sellhouse', 'unmortgage', 'bankrupt'].includes(a.t))
-      return { ok: false, err: 'Erst Schulden begleichen (Hypothek/Gebäude verkaufen oder Konkurs).' };
+    // Während offener Schulden nur Geld auftreiben, handeln oder Konkurs
+    if (st.mustRaise[pid] !== undefined && !['mortgage', 'sellhouse', 'unmortgage', 'bankrupt', 'trade'].includes(a.t))
+      return { ok: false, err: 'Erst Schulden begleichen (Hypothek/Gebäude verkaufen, handeln oder Konkurs).' };
 
     switch (a.t) {
       case 'roll': {
@@ -468,7 +470,7 @@ const Mono = (() => {
     if (pid === a.to || (!give.length && !take.length && !given && !taken && !a.giveCard && !a.takeCard)) return false;
     if (!give.every(i => ownProp(st, pid, i) && !st.props[i].houses)) return false;
     if (!take.every(i => ownProp(st, a.to, i) && !st.props[i].houses)) return false;
-    if ((a.giveMoney || 0) > st.money[pid] || (a.takeMoney || 0) > st.money[a.to]) return false;
+    if ((a.giveMoney || 0) > Math.max(0, st.money[pid] || 0) || (a.takeMoney || 0) > Math.max(0, st.money[a.to] || 0)) return false;
     if (a.giveCard && !(st.jailCards[pid] > 0)) return false;
     if (a.takeCard && !(st.jailCards[a.to] > 0)) return false;
     // auf bebauten Grundstücken nicht handelbar
@@ -523,6 +525,7 @@ const Mono = (() => {
       log(st, 'Handel angenommen');
       pushFx(st, { k: 'trade', from: tr.from, to: tr.to, give: tr.give, take: tr.take, giveMoney: tr.giveMoney, takeMoney: tr.takeMoney, giveCard: tr.giveCard, takeCard: tr.takeCard });
       st.trade = null;
+      settle(st, tr.from); settle(st, tr.to);
       checkBankrupt(st, tr.from, tr.to); checkBankrupt(st, tr.to, tr.from);
       return { ok: true };
     }
