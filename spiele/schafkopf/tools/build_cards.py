@@ -107,7 +107,7 @@ def add_render_rig():
     sc.render.image_settings.color_mode='RGBA'
 
 def export_card(slug):
-    front=os.path.join(TEX_DIR,slug+'.png')
+    front=os.path.join(TEX_DIR,slug+'.jpg')
     back=os.path.join(TEX_DIR,'back.jpg')
     wipe()
     obj=make_mesh(slug,front,back)
@@ -126,7 +126,7 @@ def export_card(slug):
 def main():
     cards=[]
     for fn in sorted(os.listdir(TEX_DIR)):
-        if fn.endswith('.png') and fn!='back.png': cards.append(fn[:-4])
+        if fn.endswith('.jpg') and fn!='back.jpg': cards.append(fn[:-4])
     only=os.environ.get('SCHAFKOPF_ONLY')
     if only: cards=[x for x in cards if x in only.split(',')]
     for slug in cards:

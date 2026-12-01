@@ -7,6 +7,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.normpath(os.path.join(ROOT, '..', 'assets'))
 OUT = os.environ.get('SCHAFKOPF_CARDS_DIR', os.path.join(ASSETS, 'cards'))
 ORNAMENT = os.environ.get('SCHAFKOPF_ORNAMENT', os.path.join(ASSETS, 'grok-ornament.jpg'))
+ART_DIR = os.environ.get('SCHAFKOPF_ART_DIR', os.path.join(ASSETS, 'design'))
 os.makedirs(OUT, exist_ok=True)
 W, H = 512, 768
 
@@ -43,8 +44,26 @@ def paste_rotated(base, tile, center, angle=0):
     x = int(center[0]-tile.width/2); y = int(center[1]-tile.height/2)
     base.alpha_composite(tile, (x,y))
 
+def art_image(name):
+    path = os.path.join(ART_DIR, name)
+    if not os.path.exists(path): return None
+    return Image.open(path).convert('RGBA')
+
+SUIT_ART = {s: art_image(f'suit-{n}.webp') for s, n in {
+    'E': 'eichel', 'G': 'gras', 'H': 'herz', 'S': 'schellen'
+}.items()}
+FACE_ART = {r: art_image(f'face-{n}.webp') for r, n in {
+    'U': 'unter', 'O': 'ober', 'K': 'koenig'
+}.items()}
+
 def suit_tile(suit, size=90):
-    # Transparentes Vektorsymbol je nach bayerischer Farbe.
+    art = SUIT_ART.get(suit)
+    if art:
+        # Von Grok erzeugte, gravierte Farbsymbole; Hoehe ist die massgebliche Groesse.
+        scale = (size * 1.28) / art.height
+        dims = (max(1, int(art.width * scale)), max(1, int(art.height * scale)))
+        return art.resize(dims, Image.Resampling.LANCZOS)
+    # Transparenter Vektorfallback je nach bayerischer Farbe.
     scale = size/100.0
     tile = Image.new('RGBA', (int(140*scale), int(140*scale)), (0,0,0,0))
     d = ImageDraw.Draw(tile)
@@ -129,7 +148,7 @@ def make_card(suit, rank):
     rounded(d,(73,105,W-73,H-105),20,(255,250,232,255),(202,171,99,255),2)
     # Ecken, unten gespiegelt
     col = info['color']
-    for x,y,rot in [(51,48,0),(W-51,H-48,180)]:
+    for cx,cy,rot in [(64,82,0),(W-64,H-82,180)]:
         tw = suit_tile(suit,42)
         txt = rank
         # Rang und Symbol als zusammengesetzte kleine Ecke
@@ -138,17 +157,24 @@ def make_card(suit, rank):
         bb = td.textbbox((0,0),txt,font=F_CORNER)
         td.text(((100-(bb[2]-bb[0]))/2,0),txt,font=F_CORNER,fill=col+(255,))
         tile.alpha_composite(tw,(int((100-tw.width)/2),int(62)))
-        paste_rotated(img,tile,(x+14,y+34),rot)
+        paste_rotated(img,tile,(cx,cy),rot)
     # Hauptmotiv
     if rank in ('U','O','K'):
-        # Hofkarte als klare Medaillon-Figur, absichtlich grafisch statt realistisch.
-        cx,cy=W//2,H//2+12
-        d.ellipse((cx-128,cy-164,cx+128,cy+164),fill=(239,224,184,235),outline=info['accent']+(255,),width=7)
-        d.ellipse((cx-108,cy-144,cx+108,cy+144),outline=(92,73,42,180),width=2)
-        d.text((cx,cy-72),rank,font=F_MED,anchor='mm',fill=col+(255,))
-        draw_suit(img,suit,(cx,cy+55),118,0)
+        # Grok-Holzschnittfigur auf einem ruhigen ornamentalen Kartenschild.
+        cx,cy=W//2,H//2+8
+        rounded(d,(94,122,W-94,620),26,(249,239,211,255),(196,151,61,255),3)
+        rounded(d,(105,133,W-105,609),20,None,(78,100,66,210),1)
+        face = FACE_ART.get(rank)
+        if face:
+            fh = 405
+            fw = int(face.width * fh / face.height)
+            art = face.resize((fw,fh),Image.Resampling.LANCZOS)
+            img.alpha_composite(art,(cx-fw//2,cy-fh//2+10))
+        else:
+            d.text((cx,cy-72),rank,font=F_MED,anchor='mm',fill=col+(255,))
+        draw_suit(img,suit,(cx,580),62,0)
         role={'U':'UNTER','O':'OBER','K':'KÖNIG'}[rank]
-        d.text((cx,cy+135),role,font=F_SMALL,anchor='mm',fill=(77,62,40,255))
+        d.text((cx,638),role,font=F_SMALL,anchor='mm',fill=(77,62,40,255))
     else:
         positions=pip_positions(rank)
         for item in positions:
@@ -156,15 +182,15 @@ def make_card(suit, rank):
             scale=rest[0] if rest else 1.0
             x=W/2+xrel*W
             y=H/2+12+yrel*(H*0.58)
-            size=int((96 if rank!='A' else 175)*scale)
+            size=int((96 if rank!='A' else 210)*scale)
             draw_suit(img,suit,(x,y),size,180 if y>H/2+20 else 0)
     # schmaler Familienstreifen unten
     d.rounded_rectangle((91,H-91,W-91,H-63),radius=12,fill=(43,89,60,235))
     d.text((W/2,H-77),info['name'].upper(),font=F_SMALL,anchor='mm',fill=(241,219,146,255))
     # leichte Papierkante
     img = img.filter(ImageFilter.UnsharpMask(radius=1,percent=105,threshold=4))
-    path=os.path.join(OUT,f'{suit}{rank}.png')
-    img.convert('RGB').save(path,'PNG',optimize=True)
+    path=os.path.join(OUT,f'{suit}{rank}.jpg')
+    img.convert('RGB').save(path,'JPEG',quality=88,optimize=True)
     return path
 
 def make_back():
@@ -176,7 +202,7 @@ def make_back():
     d=ImageDraw.Draw(canvas)
     rounded(d,(13,13,W-13,H-13),30,None,(214,172,72,255),8)
     rounded(d,(27,27,W-27,H-27),23,None,(245,225,160,255),2)
-    canvas.save(os.path.join(OUT,'back.png'),'PNG',optimize=True)
+    canvas.save(os.path.join(OUT,'back.jpg'),'JPEG',quality=88,optimize=True)
 
 paths=[]
 for s in SUITS:
@@ -185,4 +211,4 @@ for s in SUITS:
 make_back()
 with open(os.path.join(ROOT,'manifest.json'),'w',encoding='utf-8') as f:
     json.dump({'cards':[os.path.basename(p) for p in paths]},f,indent=2)
-print('erzeugt',len(paths),'Karten + back.png in',OUT)
+print('erzeugt',len(paths),'Karten + back.jpg in',OUT)

@@ -30,7 +30,7 @@ function showScreen(id) {
 }
 function err(msg) { $('start-error').textContent = msg; }
 function playerName(pid) { return cur?.players?.[pid]?.name || '?'; }
-function cardFile(card) { return `assets/cards/${E.cardId(card)}.png`; }
+function cardFile(card) { return `assets/cards/${E.cardId(card)}.jpg`; }
 function modelFile(card) { return `assets/models/${E.cardId(card)}.glb`; }
 
 // ---------- Firebase ----------
@@ -290,18 +290,35 @@ function isRevealedPartner(pid) {
   if (cur.status === 'finished' || cur.rufRevealed) return pid === c.partner;
   return pid === c.partner && (cur.tricks || []).some(t => t.plays.some(p => p.pid === pid && p.card.s === c.suit && p.card.r === 'A'));
 }
+const OPPONENTS = [
+  { key: 'left', label: 'Links', img: 'sepp' },
+  { key: 'center', label: 'Mitte', img: 'vroni' },
+  { key: 'right', label: 'Rechts', img: 'xaver' },
+];
 function renderSeats() {
   const active = activePid();
-  $('seats').innerHTML = orderedOtherPlayers().map(pid => {
+  const others = orderedOtherPlayers();
+  $('seats').innerHTML = others.map((pid, i) => {
+    const pos = OPPONENTS[i] || OPPONENTS[0];
     const p = cur.players[pid] || {};
-    const count = cur.hands?.[pid]?.length ?? 8;
-    const roles = [isCaller(pid) ? 'Ansager' : '', isRevealedPartner(pid) ? 'Partner' : '', p.bot ? 'Bot' : ''].filter(Boolean).join(' · ');
-    return `<div class="seat${pid === active ? ' active' : ''}">
-      <div class="seat-name"><span class="dot${p.connected === false && !p.bot ? ' off' : ''}"></span><strong>${esc(p.name || '?')}</strong></div>
-      <div class="seat-cards"><span class="back-fan">${'<i style="--r:-8deg"></i>'.repeat(Math.min(4, count))}</span><b>${count} Karten</b></div>
+    const bid = cur.bids?.[pid];
+    const roles = [isCaller(pid) ? 'Ansager' : '', isRevealedPartner(pid) ? 'Partner' : ''].filter(Boolean).join(' · ');
+    let state = 'bereit';
+    if (pid === active) state = cur.status === 'bidding' ? 'überlegt' : 'am Zug';
+    else if (bid) state = bid.type === 'pass' ? 'weiter' : E.contractLabel(bid);
+    return `<div class="seat seat-${pos.key}${pid === active ? ' active' : ''}">
+      <div class="position-label">${pos.label} · ${esc(p.name || '?')}</div>
+      <div class="seat-status">${esc(state)}</div>
       <div class="seat-role">${esc(roles)}</div>
     </div>`;
   }).join('');
+  const figures = $('opponent-figures');
+  if (figures) {
+    figures.innerHTML = others.map((pid, i) => {
+      const pos = OPPONENTS[i] || OPPONENTS[0];
+      return `<img class="opp-img opp-${pos.key}${pid === active ? ' active' : ''}" src="assets/design/${pos.img}.webp" alt="">`;
+    }).join('');
+  }
 }
 function renderScore() {
   if (!cur?.captured || !cur.contract) { $('score-strip').innerHTML = ''; return; }
@@ -352,8 +369,10 @@ function renderHand() {
     const id = E.cardId(card);
     const playable = legal.includes(id);
     const cls = cur.status === 'playing' && myTurn() ? (playable ? 'playable' : 'unplayable') : '';
-    const tilt = ((i - (hand.length - 1) / 2) * 1.25).toFixed(2);
-    return `<button class="hand-card ${cls}${E.isTrump(card, cur.contract) ? ' trump' : ''}" data-card="${id}" style="--tilt:${tilt}deg" aria-label="${esc(E.label(card))}">
+    const center = (hand.length - 1) / 2;
+    const tilt = ((i - center) * 3.15).toFixed(2);
+    const down = (Math.pow(Math.abs(i - center), 1.45) * 2.4).toFixed(1);
+    return `<button class="hand-card ${cls}${E.isTrump(card, cur.contract) ? ' trump' : ''}" data-card="${id}" style="--tilt:${tilt}deg;--down:${down}px" aria-label="${esc(E.label(card))}">
       <img src="${cardFile(card)}" alt="" draggable="false">
     </button>`;
   }).join('');
@@ -388,10 +407,10 @@ function renderBidPanel() {
   const soloButtons = allowed('solo') ? E.SUITS.map(s => bidButton(`${E.SUIT_SYMBOLS[s]} ${E.SUIT_NAMES[s]}`, { t: 'bid', kind: 'solo', suit: s })).join('') : '';
   const farbwenzButtons = allowed('farbwenz') ? E.SUITS.map(s => bidButton(`${E.SUIT_SYMBOLS[s]} ${E.SUIT_NAMES[s]}`, { t: 'bid', kind: 'farbwenz', suit: s })).join('') : '';
   const rows = [];
-  if (allowed('ruf')) rows.push(`<div class="bid-row"><span>Sauspiel</span>${rufButtons || '<span>kein Rufspiel möglich</span>'}</div>`);
-  if (allowed('solo')) rows.push(`<div class="bid-row"><span>Solo</span>${soloButtons}</div>`);
-  if (allowed('farbwenz')) rows.push(`<div class="bid-row"><span>Farbwenz</span>${farbwenzButtons}</div>`);
-  rows.push(`<div class="bid-row"><span>Spezial</span>${allowed('wenz') ? bidButton('Wenz', { t: 'bid', kind: 'wenz' }, 'strong') : ''}${bidButton('Weg / passen', { t: 'bid', kind: 'pass' })}</div>`);
+  if (allowed('ruf')) rows.push(`<div class="bid-row"><span>Sauspiel</span><div class="bid-actions">${rufButtons || '<span>kein Rufspiel möglich</span>'}</div></div>`);
+  if (allowed('solo')) rows.push(`<div class="bid-row"><span>Solo</span><div class="bid-actions">${soloButtons}</div></div>`);
+  if (allowed('farbwenz')) rows.push(`<div class="bid-row"><span>Farbwenz</span><div class="bid-actions">${farbwenzButtons}</div></div>`);
+  rows.push(`<div class="bid-row"><span>Spezial</span><div class="bid-actions">${allowed('wenz') ? bidButton('Wenz', { t: 'bid', kind: 'wenz' }, 'strong') : ''}${bidButton('Weg / passen', { t: 'bid', kind: 'pass' })}</div></div>`);
   const best = cur.bestBid ? `<div class="bid-title sub">${esc(playerName(cur.bestBid.pid))}: ${esc(E.contractLabel(cur.bestBid))}</div>` : '';
   panel.innerHTML = `<div class="bid-title">Was spielst du?</div>${best}<div class="bid-groups">${rows.join('')}</div>`;
   panel.querySelectorAll('[data-bid]').forEach(btn => btn.addEventListener('click', () => {
@@ -445,19 +464,37 @@ async function init3d() {
     ({ GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'));
     const canvas = $('table-3d');
     renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
     scene = new THREE.Scene();
-    camera = new THREE.PerspectiveCamera(38, 1, .1, 20);
-    camera.position.set(0, 3.25, -3.35);
+    camera = new THREE.PerspectiveCamera(40, 1, .1, 20);
+    camera.position.set(0, 3.05, -3.18);
     camera.lookAt(0, 0, 0);
     scene.add(new THREE.AmbientLight(0xfff3d0, 1.35));
     const key = new THREE.DirectionalLight(0xffe1a3, 2.2);
-    key.position.set(-2, -2, 4);
+    key.position.set(-2, 4, 3);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.left = -4;
+    key.shadow.camera.right = 4;
+    key.shadow.camera.top = 4;
+    key.shadow.camera.bottom = -4;
     scene.add(key);
     const fill = new THREE.DirectionalLight(0xb9d7ff, .7);
     fill.position.set(2, 1, 3);
     scene.add(fill);
+    new GLTFLoader().load('assets/models/biergarten-table.glb', gltf => {
+      const table = gltf.scene;
+      table.position.y = -.025;
+      table.position.z = -.7;
+      table.scale.x = 1.42;
+      table.scale.z = 1.08;
+      table.traverse(o => { if (o.isMesh) o.receiveShadow = true; });
+      scene.add(table);
+    }, undefined, () => {});
     trickGroup = new THREE.Group();
+    trickGroup.position.z = 0;
     scene.add(trickGroup);
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -502,15 +539,16 @@ async function syncTrick3d(force = false) {
   const myIndex = Math.max(0, cur.order.indexOf(myPid));
   const positions = [
     { x: .22, y: -.82, r: -5 }, { x: -.88, y: -.08, r: 11 },
-    { x: -.12, y: .72, r: 4 }, { x: .91, y: -.04, r: -12 },
+    { x: -.12, y: .05, r: 4 }, { x: .91, y: -.04, r: -12 },
   ];
   await Promise.all(trick.plays.map(async (play, n) => {
     const model = await loadModel(play.card);
     if (!model || trickGroup.userData.key !== key) return;
     const obj = model.clone(true);
+    obj.traverse(o => { if (o.isMesh) o.castShadow = true; });
     const rel = (cur.order.indexOf(play.pid) - myIndex + 4) % 4;
     const pos = positions[rel];
-    obj.scale.setScalar(.95);
+    obj.scale.setScalar(1.3);
     obj.position.set(pos.x, .018 * n, pos.y);
     obj.rotation.y = (pos.r * Math.PI) / 180;
     trickGroup.add(obj);
