@@ -39,6 +39,20 @@
       "href": "spiele/monopoly/index.html"
     },
     {
+      "id": "schafkopf",
+      "title": "Schafkopf — Multiplayer",
+      "kind": "Spiel",
+      "featured": true,
+      "spotlight": true,
+      "tags": [
+        "Karten",
+        "Multiplayer",
+        "3D"
+      ],
+      "blurb": "Bayerisches Schafkopf mit Rufspiel, Farbwenz, Wenz, Solo und Ramsch. Online per Raumcode oder gegen Bots, mit einzeln in Blender gebauten 3D-Karten.",
+      "href": "spiele/schafkopf/index.html"
+    },
+    {
       "id": "tennis",
       "title": "Muse Tennis",
       "kind": "Spiel",
