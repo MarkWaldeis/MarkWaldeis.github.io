@@ -548,7 +548,8 @@ async function syncTrick3d(force = false) {
     obj.traverse(o => { if (o.isMesh) o.castShadow = true; });
     const rel = (cur.order.indexOf(play.pid) - myIndex + 4) % 4;
     const pos = positions[rel];
-    obj.scale.setScalar(1.3);
+    const portraitScale = camera && camera.aspect < .78 ? .84 : (camera && camera.aspect < 1.12 ? 1.04 : 1.3);
+    obj.scale.setScalar(portraitScale);
     obj.position.set(pos.x, .018 * n, pos.y);
     obj.rotation.y = (pos.r * Math.PI) / 180;
     trickGroup.add(obj);

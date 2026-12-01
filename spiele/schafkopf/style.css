@@ -288,6 +288,15 @@ input {
   .bid-row .bid-btn { min-width: max-content; }
   .bid-btn { min-height: 34px; padding: 5px 8px; font-size: .69rem; white-space: nowrap; }
 }
+
+@media (min-width: 681px) and (max-width: 900px) {
+  .opp-img { height: 42vw; bottom: 38%; }
+  .opp-center { height: 32vw; bottom: 46%; }
+  .opp-left { left: -48px; }
+  .opp-right { right: -48px; }
+  .seat-left { left: 21%; }
+  .seat-right { left: 79%; }
+}
 @media (min-width: 900px) {
   .table-wrap { min-height: 480px; }
   .opp-img { height: 71%; bottom: 35%; }

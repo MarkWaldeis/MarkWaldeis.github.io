@@ -8,6 +8,8 @@ ASSETS = os.path.normpath(os.path.join(ROOT, '..', 'assets'))
 OUT = os.environ.get('SCHAFKOPF_CARDS_DIR', os.path.join(ASSETS, 'cards'))
 ORNAMENT = os.environ.get('SCHAFKOPF_ORNAMENT', os.path.join(ASSETS, 'grok-ornament.jpg'))
 ART_DIR = os.environ.get('SCHAFKOPF_ART_DIR', os.path.join(ASSETS, 'design'))
+SUIT_ART_DIR = os.environ.get('SCHAFKOPF_SUIT_ART_DIR', ART_DIR)
+FACE_ART_DIR = os.environ.get('SCHAFKOPF_FACE_ART_DIR', ART_DIR)
 os.makedirs(OUT, exist_ok=True)
 W, H = 512, 768
 
@@ -44,15 +46,15 @@ def paste_rotated(base, tile, center, angle=0):
     x = int(center[0]-tile.width/2); y = int(center[1]-tile.height/2)
     base.alpha_composite(tile, (x,y))
 
-def art_image(name):
-    path = os.path.join(ART_DIR, name)
+def art_image(name, base=ART_DIR):
+    path = os.path.join(base, name)
     if not os.path.exists(path): return None
     return Image.open(path).convert('RGBA')
 
-SUIT_ART = {s: art_image(f'suit-{n}.webp') for s, n in {
+SUIT_ART = {s: art_image(f'suit-{n}.webp', SUIT_ART_DIR) for s, n in {
     'E': 'eichel', 'G': 'gras', 'H': 'herz', 'S': 'schellen'
 }.items()}
-FACE_ART = {r: art_image(f'face-{n}.webp') for r, n in {
+FACE_ART = {r: art_image(f'face-{n}.webp', FACE_ART_DIR) for r, n in {
     'U': 'unter', 'O': 'ober', 'K': 'koenig'
 }.items()}
 
