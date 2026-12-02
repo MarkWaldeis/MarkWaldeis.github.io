@@ -17,6 +17,30 @@ const MonoBoard = (() => {
     return [i - 29, 11, 'left'];
   }
 
+  // Weiche Trennstellen, damit lange Namen an Wortfugen umbrechen und nicht Zeichen für Zeichen.
+  function fitLabel(name) {
+    const known = {
+      'Gemeinschaftsfeld': 'Gemein\u00ADschafts\u00ADfeld',
+      'Einkommenssteuer': 'Einkommens\u00ADsteuer',
+      'Zusatzsteuer': 'Zusatz\u00ADsteuer',
+      'Chausseestraße': 'Chaussee\u00ADstraße',
+      'Bahnhofstraße': 'Bahnhof\u00ADstraße',
+      'Schlossallee': 'Schloss\u00ADallee',
+      'Elektrizitätswerk': 'Elektrizi\u00ADtäts\u00ADwerk',
+      'Opernplatz': 'Opern\u00ADplatz',
+      'Südbahnhof': 'Süd\u00ADbahnhof',
+      'Westbahnhof': 'West\u00ADbahnhof',
+      'Nordbahnhof': 'Nord\u00ADbahnhof',
+      'Hauptbahnhof': 'Haupt\u00ADbahnhof'
+    };
+    let text = known[name] || name;
+    if (text === name && text.length > 11) {
+      text = text.replace(/straße/g, '\u00ADstraße').replace(/Straße/g, '\u00ADStraße');
+    }
+    const longest = Math.max(...text.split(/[\u00AD\s]+/).filter(Boolean).map(part => part.length), 1);
+    return { text, longest };
+  }
+
   const rotate = (x, y) => `rotateX(${x}deg) rotateY(${y}deg)`;
   const translate = (x, y, lift = 0, scale = 1) =>
     `translate3d(${x}px, ${y - lift}px, 0) translate(-50%, -86%) scale(${scale})`;
@@ -48,7 +72,9 @@ const MonoBoard = (() => {
         ${price ? `<span class="s-price">${price} €</span>` : ''}
         ${icon ? `<span class="s-icon" aria-hidden="true">${icon}</span>` : ''}
         <span class="s-houses" aria-hidden="true"></span><span class="s-owner" aria-hidden="true"></span>`;
-      cell.querySelector('.s-name').textContent = space.name;
+      const fitted = fitLabel(space.name);
+      cell.style.setProperty('--line', String(fitted.longest));
+      cell.querySelector('.s-name').textContent = fitted.text;
       cell.addEventListener('click', () => onSelect(index));
       board.append(cell);
       return { cell, houses: cell.querySelector('.s-houses'), owner: cell.querySelector('.s-owner') };
@@ -67,9 +93,16 @@ const MonoBoard = (() => {
       if (!cell) return [0, 0];
       const columns = Math.min(3, count);
       const column = slot % columns, row = Math.floor(slot / columns);
+      const edge = (cell.className.match(/edge-(\w+)/) || [])[1];
+      // Figuren zur Brettmitte hin, damit Name und Preis frei bleiben.
+      let x = .5, y = .46;
+      if (edge === 'top') y = .16;
+      else if (edge === 'bottom') y = .84;
+      else if (edge === 'right') x = .84;
+      else if (edge === 'left') x = .16;
       return [
-        cell.offsetLeft + cell.offsetWidth * (.5 + (column - (columns - 1) / 2) * .23),
-        cell.offsetTop + cell.offsetHeight * (count > 3 ? .37 + row * .38 : .58)
+        cell.offsetLeft + cell.offsetWidth * (x + (column - (columns - 1) / 2) * .2),
+        cell.offsetTop + cell.offsetHeight * (count > 3 ? y - .12 + row * .28 : y)
       ];
     }
 
