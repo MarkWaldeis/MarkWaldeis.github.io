@@ -123,17 +123,27 @@ input {
 .opp-center.active { transform: translateX(-50%) translateY(-5px); }
 .opp-left.active,.opp-right.active { transform: translateY(-5px); }
 .table-wood {
-  position: absolute; z-index: 1; left: -5%; right: -5%; bottom: -5%; height: 69%;
-  clip-path: polygon(7% 6%, 93% 6%, 100% 100%, 0 100%);
+  position: absolute; z-index: 1; left: 9%; right: 9%; bottom: -8%; height: 76%;
+  border-radius: 50% 50% 45% 45% / 24% 24% 40% 40%;
+  clip-path: ellipse(49% 48% at 50% 60%);
   background:
+    radial-gradient(ellipse at 50% 24%, #ffe5a72a 0%, transparent 38%),
+    radial-gradient(ellipse at 50% 58%, transparent 48%, #2b100436 83%, #1807025c 100%),
     linear-gradient(100deg, #5d2d0d38 0%, transparent 28%, #ffe2a740 48%, transparent 71%, #3b1b0847 100%),
-    repeating-linear-gradient(90deg, transparent 0 158px, #3d1b0750 159px 162px),
+    repeating-linear-gradient(92deg, transparent 0 128px, #3d1b0742 129px 132px),
     url('assets/design/wood-texture.webp') center / 470px repeat;
-  box-shadow: inset 0 18px 24px #fff0af18, inset 0 -35px 50px #28100379;
+  box-shadow: inset 0 20px 28px #fff0af22, inset 0 -42px 58px #28100386, inset 0 0 0 3px #2c110438, 0 24px 42px #17070266;
 }
 .table-wood::before {
-  content: ''; position: absolute; left: 8%; right: 8%; top: 4%; height: 10px; border-radius: 50%;
-  background: #2f13058a; filter: blur(10px);
+  content: ''; position: absolute; left: 8%; right: 8%; top: 7%; height: 16px; border-radius: 50%;
+  background: #2f13058a; filter: blur(12px);
+}
+.table-wood::after {
+  content: ''; position: absolute; left: 22%; right: 22%; top: 17%; height: 58%; border-radius: 50%;
+  background:
+    radial-gradient(ellipse at 50% 42%, #8b552552 0%, #5a2a0d60 54%, #31120472 100%),
+    repeating-linear-gradient(45deg, transparent 0 18px, #ffdda038 19px 20px, transparent 21px 40px);
+  box-shadow: inset 0 10px 28px #1d0b0382, inset 0 -8px 22px #ffcf7c17, 0 0 0 3px #e5b76522, 0 0 0 7px #2c11041f;
 }
 #table-3d { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; }
 #seats { position: absolute; inset: 0 0 auto 0; z-index: 12; height: 90px; pointer-events: none; }
@@ -191,8 +201,10 @@ input {
 #trick-fallback { position: absolute; inset: 0; bottom: calc(var(--hand-card) * 1.35 + 22px + env(safe-area-inset-bottom)); z-index: 8; pointer-events: none; display: block; }
 #trick-fallback.no3d { display: block; }
 .played-card {
+  --enter-x: 0px; --enter-y: 0px; --exit-x: 0px; --exit-y: 0px;
   position: absolute; width: clamp(108px, 14vw, 150px); aspect-ratio: 2/3;
   transform: translate(-50%,-50%) rotate(var(--rot)); filter: drop-shadow(0 10px 15px #170902a6);
+  will-change: transform, opacity;
 }
 .played-card img {
   display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 9px;
@@ -204,10 +216,26 @@ input {
   max-width: 110px; padding: 3px 8px; border-radius: 999px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: #211207e8; color: #fff1c8; border: 1px solid #ffe3a15e; font-size: .68rem; font-weight: 900;
 }
-.trick-pos-0 { left: 50%; top: 55%; }
-.trick-pos-1 { left: 35%; top: 47%; }
-.trick-pos-2 { left: 50%; top: 31%; }
-.trick-pos-3 { left: 65%; top: 47%; }
+.trick-pos-0 { left: 50%; top: 86%; --enter-x: 0px; --enter-y: 48vh; }
+.trick-pos-1 { left: 35%; top: 75%; --enter-x: -42vw; --enter-y: 8vh; }
+.trick-pos-2 { left: 50%; top: 64%; --enter-x: 0px; --enter-y: -34vh; }
+.trick-pos-3 { left: 65%; top: 75%; --enter-x: 42vw; --enter-y: 8vh; }
+.collect-to-0 { --exit-x: 0px; --exit-y: 52vh; }
+.collect-to-1 { --exit-x: -46vw; --exit-y: 4vh; }
+.collect-to-2 { --exit-x: 0px; --exit-y: -38vh; }
+.collect-to-3 { --exit-x: 46vw; --exit-y: 4vh; }
+.played-card:last-child { animation: card-fly-in .48s cubic-bezier(.17,.82,.25,1) both; }
+.played-card.collecting:not(:last-child) { animation: card-collect .5s cubic-bezier(.55,.06,.35,1) 1s both; }
+.played-card.collecting:last-child { animation: card-fly-in .48s cubic-bezier(.17,.82,.25,1) both, card-collect .5s cubic-bezier(.55,.06,.35,1) 1.18s both; }
+@keyframes card-fly-in {
+  0% { opacity: 0; transform: translate(calc(-50% + var(--enter-x)), calc(-50% + var(--enter-y))) rotate(var(--rot)) scale(.72); }
+  72% { opacity: 1; transform: translate(-50%,-50%) rotate(var(--rot)) scale(1.055); }
+  100% { opacity: 1; transform: translate(-50%,-50%) rotate(var(--rot)) scale(1); }
+}
+@keyframes card-collect {
+  0% { opacity: 1; transform: translate(-50%,-50%) rotate(var(--rot)) scale(1); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--exit-x)), calc(-50% + var(--exit-y))) rotate(var(--rot)) scale(.58); }
+}
 
 /* Hand und Ansage */
 #hand-bar {
@@ -314,7 +342,8 @@ input {
   .opp-left { left: -58px; }
   .opp-right { right: -58px; }
   .opp-center { bottom: 60%; height: min(30vw, 132px); }
-  .table-wood { left: -18%; right: -18%; height: 64%; clip-path: polygon(11% 5%, 89% 5%, 100% 100%, 0 100%); }
+  .table-wood { left: -7%; right: -7%; height: 66%; }
+  .table-wood::after { left: 16%; right: 16%; top: 18%; height: 56%; }
   .seat { min-width: 74px; }
   .seat-left { left: 20%; }
   .seat-center { left: 50%; }
@@ -340,10 +369,10 @@ input {
   .bid-btn { min-height: 34px; padding: 5px 8px; font-size: .69rem; white-space: nowrap; }
   .bid-choice-row .bid-btn { min-width: 128px; min-height: 43px; font-size: .8rem; }
   .played-card { width: clamp(64px, 18vw, 90px); }
-  .trick-pos-0 { top: 55%; }
-  .trick-pos-1 { left: 32%; top: 47%; }
-  .trick-pos-2 { top: 31%; }
-  .trick-pos-3 { left: 68%; top: 47%; }
+  .trick-pos-0 { top: 86%; }
+  .trick-pos-1 { left: 32%; top: 75%; }
+  .trick-pos-2 { top: 64%; }
+  .trick-pos-3 { left: 68%; top: 75%; }
 }
 
 @media (min-width: 681px) and (max-width: 900px) {

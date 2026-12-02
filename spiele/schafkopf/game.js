@@ -31,7 +31,7 @@ function showScreen(id) {
 }
 function err(msg) { $('start-error').textContent = msg; }
 function playerName(pid) { return cur?.players?.[pid]?.name || '?'; }
-const ASSET_VERSION = '23';
+const ASSET_VERSION = '28';
 function cardFile(card) { return `assets/cards/${E.cardId(card)}.jpg?v=${ASSET_VERSION}`; }
 function modelFile(card) { return `assets/models/${E.cardId(card)}.glb?v=${ASSET_VERSION}`; }
 
@@ -609,13 +609,23 @@ async function syncTrick3d(force = false) {
 function renderFallbackTrick() {
   const box = $('trick-fallback');
   const trick = trickToShow();
-  if (!trick || !trick.plays.length) { box.innerHTML = ''; return; }
+  if (!trick || !trick.plays.length) {
+    if (box.dataset.trickKey !== 'empty') box.innerHTML = '';
+    box.dataset.trickKey = 'empty';
+    return;
+  }
+  const key = trick.plays.map(p => `${p.pid}:${E.cardId(p.card)}`).join('|') + `:${trick.winner || ''}`;
+  if (box.dataset.trickKey === key) return;
+  box.dataset.trickKey = key;
   const rotations = ['-4deg', '7deg', '-2deg', '-7deg'];
   const myIndex = Math.max(0, cur.order.indexOf(myPid));
+  const relOf = pid => (cur.order.indexOf(pid) - myIndex + 4) % 4;
+  const winnerRel = trick.winner ? relOf(trick.winner) : 0;
   box.innerHTML = trick.plays.map(p => {
-    const rel = (cur.order.indexOf(p.pid) - myIndex + 4) % 4;
+    const rel = relOf(p.pid);
     const winner = trick.winner === p.pid ? ' · Stich' : '';
-    return `<div class="played-card trick-pos-${rel}${trick.winner === p.pid ? ' winner' : ''}" style="--rot:${rotations[rel]}">
+    const collecting = trick.winner ? ` collecting collect-to-${winnerRel}` : '';
+    return `<div class="played-card trick-pos-${rel}${trick.winner === p.pid ? ' winner' : ''}${collecting}" style="--rot:${rotations[rel]}">
       <img src="${cardFile(p.card)}" alt="${esc(E.label(p.card))}">
       <span>${esc(playerName(p.pid))}${winner}</span>
     </div>`;
@@ -703,4 +713,4 @@ function bind() {
 }
 
 bind();
-init3d();
+if (USE_3D_TRICK_CARDS) init3d();
