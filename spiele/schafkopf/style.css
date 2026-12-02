@@ -98,7 +98,7 @@ input {
 .hint { margin: 10px 0; color: #fff1c7; font-size: .88rem; font-weight: 700; text-align: center; }
 
 /* Spieltisch */
-.game-screen { width: min(100%, 1500px); max-width: none; margin: 0 auto; gap: 0; overflow: hidden; }
+.game-screen { width: min(100%, 1500px); max-width: none; margin: 0 auto; gap: 0; overflow: hidden; --hand-card: clamp(112px, 12vw, 184px); --hand-drop: 15%; }
 .game-header {
   position: relative; z-index: 20; display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px;
   width: 100%; min-height: 44px; padding: 2px 5px; text-shadow: 0 2px 8px #000a;
@@ -110,15 +110,16 @@ input {
 .game-header .btn.ghost { color: #fff2cd; border-color: #fff2cd55; background: #3c210b99; }
 .table-wrap { position: relative; flex: 1; width: 100%; min-height: 330px; }
 .table { position: absolute; inset: 0; overflow: hidden; isolation: isolate; }
-#opponent-figures { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+#opponent-figures { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .opp-img {
-  position: absolute; bottom: 35%; height: 70%; width: auto; filter: drop-shadow(0 14px 19px #2b12056b);
-  transition: filter .2s, transform .2s;
+  position: absolute; bottom: 52%; height: 44%; width: auto; opacity: .76;
+  filter: saturate(.9) drop-shadow(0 14px 19px #2b12056b);
+  transition: filter .2s, transform .2s, opacity .2s;
 }
 .opp-left { left: clamp(0px, 3vw, 40px); }
-.opp-center { left: 50%; bottom: 43%; height: 58%; transform: translateX(-50%); opacity: .98; }
+.opp-center { left: 50%; bottom: 58%; height: 34%; transform: translateX(-50%); opacity: .66; }
 .opp-right { right: clamp(0px, 3vw, 40px); }
-.opp-img.active { filter: drop-shadow(0 14px 19px #2b12056b) drop-shadow(0 0 18px #ffe08a99); }
+.opp-img.active { opacity: .94; filter: saturate(1.02) drop-shadow(0 14px 19px #2b12056b) drop-shadow(0 0 20px #ffe08aa8); }
 .opp-center.active { transform: translateX(-50%) translateY(-5px); }
 .opp-left.active,.opp-right.active { transform: translateY(-5px); }
 .table-wood {
@@ -135,7 +136,7 @@ input {
   background: #2f13058a; filter: blur(10px);
 }
 #table-3d { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; }
-#seats { position: absolute; inset: 0 0 auto 0; z-index: 8; height: 90px; pointer-events: none; }
+#seats { position: absolute; inset: 0 0 auto 0; z-index: 12; height: 90px; pointer-events: none; }
 .seat { position: absolute; top: 2px; display: grid; justify-items: center; gap: 3px; min-width: 94px; transform: translateX(-50%); text-align: center; }
 .seat-left { left: 23%; }
 .seat-center { left: 50%; }
@@ -145,8 +146,28 @@ input {
   font-family: Georgia, serif; font-size: .86rem; font-weight: 850; box-shadow: 0 4px 12px #0005;
 }
 .seat-status { padding: 3px 10px; border-radius: 999px; background: #4d4032cc; color: #fff4d5; font-size: .68rem; font-weight: 850; }
-.seat.active .position-label { background: linear-gradient(180deg,#f0c65e,#a86d21); color: #281404; box-shadow: 0 0 17px #ffd36d85; }
-.seat.active .seat-status { background: #ffe18a; color: #3a1e07; }
+.seat.active .position-label { background: linear-gradient(180deg,#ffe28a,#c88622); color: #281404; box-shadow: 0 0 20px #ffd36db8, 0 0 0 3px #fff0a880; animation: active-seat-pulse 1.15s ease-in-out infinite; }
+.seat.active .seat-status { background: #ffe18a; color: #3a1e07; box-shadow: 0 0 12px #ffd36d99; }
+@keyframes active-seat-pulse {
+  0%,100% { transform: scale(1); }
+  50% { transform: scale(1.055); }
+}
+.bid-bubble {
+  position: absolute; top: 72px; left: 50%; transform: translateX(-50%); z-index: 5;
+  width: max-content; max-width: 150px; padding: 7px 12px; border-radius: 15px;
+  background: #fff7de; color: #2b1706; font-size: .78rem; font-weight: 950;
+  box-shadow: 0 8px 18px #0008, 0 0 0 2px #ffffff70; animation: bid-bubble-pop .46s cubic-bezier(.2,1.4,.4,1);
+}
+.bid-bubble::after {
+  content: ''; position: absolute; left: 50%; top: -6px; width: 12px; height: 12px;
+  background: inherit; transform: translateX(-50%) rotate(45deg);
+}
+.bid-bubble.pass { background: #eee5d2; color: #56351a; }
+.bid-bubble.play { background: #ffe18a; color: #2b1706; }
+@keyframes bid-bubble-pop {
+  from { opacity: 0; transform: translateX(-50%) translateY(10px) scale(.82); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
 .seat-name { display: flex; align-items: center; gap: 4px; max-width: 145px; padding: 3px 8px; border-radius: 999px; background: #26150ac4; color: #fff3d4; font-size: .62rem; font-weight: 800; white-space: nowrap; }
 .seat-name strong { overflow: hidden; text-overflow: ellipsis; }
 .seat-name em { color: #e9c976; font-style: normal; }
@@ -167,28 +188,53 @@ input {
 #log-line {
   display: none;
 }
-#trick-fallback { position: absolute; inset: 0; z-index: 4; pointer-events: none; display: none; }
+#trick-fallback { position: absolute; inset: 0; bottom: calc(var(--hand-card) * 1.35 + 22px + env(safe-area-inset-bottom)); z-index: 8; pointer-events: none; display: block; }
 #trick-fallback.no3d { display: block; }
-#trick-fallback img {
-  position: absolute; width: clamp(66px, 12vw, 112px); aspect-ratio: 2/3; object-fit: cover;
-  border-radius: 8px; box-shadow: 0 8px 17px #0008; transform: translate(-50%,-50%) rotate(var(--rot));
+.played-card {
+  position: absolute; width: clamp(108px, 14vw, 150px); aspect-ratio: 2/3;
+  transform: translate(-50%,-50%) rotate(var(--rot)); filter: drop-shadow(0 10px 15px #170902a6);
 }
+.played-card img {
+  display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 9px;
+  box-shadow: 0 0 0 1px #0000002e, inset 0 0 0 1px #ffffff70;
+}
+.played-card.winner img { box-shadow: 0 0 0 3px #ffe27c, 0 0 20px #ffd15baa; }
+.played-card span {
+  position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%);
+  max-width: 110px; padding: 3px 8px; border-radius: 999px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: #211207e8; color: #fff1c8; border: 1px solid #ffe3a15e; font-size: .68rem; font-weight: 900;
+}
+.trick-pos-0 { left: 50%; top: 55%; }
+.trick-pos-1 { left: 35%; top: 47%; }
+.trick-pos-2 { left: 50%; top: 31%; }
+.trick-pos-3 { left: 65%; top: 47%; }
 
 /* Hand und Ansage */
 #hand-bar {
   position: fixed; z-index: 14; left: 0; right: 0; bottom: 0; width: 100%; padding: 0;
   border: 0; background: transparent; overflow: visible; pointer-events: none;
 }
+#hand-bar::before {
+  content: attr(data-turn-text); position: absolute; left: clamp(12px, 5vw, 72px); bottom: calc(100% - 16px); transform: none;
+  width: max-content; max-width: calc(100vw - 24px); padding: 8px 16px; border-radius: 999px;
+  background: linear-gradient(180deg,#ffe88f,#e5ac31); color: #2d1906; border: 2px solid #fff4bd;
+  font-size: .86rem; font-weight: 950; box-shadow: 0 0 24px #ffd15b94, 0 8px 20px #0008;
+  opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s;
+}
+#hand-bar.active-turn::before { opacity: 1; transform: translateY(-4px); animation: self-turn-pulse 1.2s ease-in-out infinite; }
+@keyframes self-turn-pulse {
+  0%,100% { box-shadow: 0 0 18px #ffd15b78, 0 8px 20px #0008; }
+  50% { box-shadow: 0 0 34px #ffd15bd0, 0 8px 20px #0008; }
+}
 .hand-meta { display: none; }
 #hand {
-  --hand-card: clamp(130px, 14vw, 220px);
   --overlap: calc(var(--hand-card) * .43);
   display: flex; align-items: flex-end; min-height: calc(var(--hand-card) * 1.5 + 17px);
   padding: 8px 8px max(5px, env(safe-area-inset-bottom)); overflow: visible; pointer-events: auto;
 }
 .hand-card {
   position: relative; flex: none; width: var(--hand-card); aspect-ratio: 2/3; padding: 0; border: 0; border-radius: 11px;
-  background: transparent; transform: translateY(calc(var(--down,0px) + 25%)) rotate(var(--tilt,0deg)); transform-origin: 50% 92%;
+  background: transparent; transform: translateY(calc(var(--down,0px) + var(--hand-drop))) rotate(var(--tilt,0deg)); transform-origin: 50% 92%;
   transition: transform .16s, filter .16s; filter: drop-shadow(0 8px 8px #1e0d0378);
 }
 .hand-card + .hand-card { margin-left: calc(-1 * var(--overlap)); }
@@ -196,7 +242,7 @@ input {
 .hand-card:last-child { margin-inline-end: auto; }
 .hand-card img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 10px; pointer-events: none; box-shadow: inset 0 0 0 1px #00000024; }
 .hand-card.playable { box-shadow: 0 0 0 3px #ffe37e, 0 0 22px #ffcf4fa0; border-radius: 10px; }
-.hand-card.playable:hover,.hand-card.playable:focus-visible { transform: translateY(calc(var(--down,0px) + 25% - 25px)) rotate(var(--tilt,0deg)); z-index: 7; }
+.hand-card.playable:hover,.hand-card.playable:focus-visible { transform: translateY(calc(var(--down,0px) + var(--hand-drop) - 25px)) rotate(var(--tilt,0deg)); z-index: 7; }
 .hand-card.unplayable { filter: grayscale(.12) brightness(.82) drop-shadow(0 8px 8px #1e0d0378); }
 .hand-card.trump::after {
   content: 'T'; position: absolute; right: 4px; top: 4px; width: 19px; height: 19px; display: grid; place-items: center;
@@ -227,6 +273,10 @@ input {
   box-shadow: inset 0 1px #ffffff2a, 0 4px 8px #0007;
 }
 .bid-btn.strong { min-height: 45px; padding-inline: 20px; background: linear-gradient(180deg,#ffd86e,#ce8c20); color: #251303; font-size: .92rem; }
+.bid-choice-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; padding-top: 4px; }
+.bid-choice-row .bid-btn { min-width: min(190px, 42vw); min-height: 50px; font-size: .95rem; }
+.pass-choice { background: linear-gradient(180deg,#786d5d,#4e3f31); }
+.back-choice { justify-self: center; margin-top: 2px; }
 .bid-btn:disabled { opacity: .34; }
 .overlay {
   position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 18px;
@@ -260,10 +310,10 @@ input {
   .game-header { grid-template-columns: 1fr auto; min-height: 39px; padding-inline: 8px; }
   #score-strip { grid-column: 1 / -1; order: 3; justify-content: flex-start; padding-bottom: 2px; }
   .table-wrap { min-height: 320px; }
-  .opp-img { bottom: 42%; height: min(58vw, 245px); }
+  .opp-img { bottom: 55%; height: min(38vw, 160px); }
   .opp-left { left: -58px; }
   .opp-right { right: -58px; }
-  .opp-center { bottom: 49%; height: min(46vw, 195px); }
+  .opp-center { bottom: 60%; height: min(30vw, 132px); }
   .table-wood { left: -18%; right: -18%; height: 64%; clip-path: polygon(11% 5%, 89% 5%, 100% 100%, 0 100%); }
   .seat { min-width: 74px; }
   .seat-left { left: 20%; }
@@ -276,7 +326,8 @@ input {
   .turn-banner { bottom: 47px; font-size: .7rem; }
   .contract-chip { bottom: 12px; font-size: .69rem; }
   #log-line { display: none; }
-  #hand { --hand-card: clamp(82px, 23vw, 100px); --overlap: calc(var(--hand-card) * .52); padding-inline: 0; }
+  .game-screen { --hand-card: clamp(82px, 23vw, 100px); }
+  #hand { --overlap: calc(var(--hand-card) * .52); padding-inline: 0; }
   .bid-panel {
     bottom: calc(168px + env(safe-area-inset-bottom)); width: calc(100vw - 18px); padding: 10px;
     border-radius: 20px; box-shadow: 0 18px 45px #1f0c0298;
@@ -287,11 +338,17 @@ input {
   .bid-row > span:first-child { padding-right: 1px; font-size: .72rem; }
   .bid-row .bid-btn { min-width: max-content; }
   .bid-btn { min-height: 34px; padding: 5px 8px; font-size: .69rem; white-space: nowrap; }
+  .bid-choice-row .bid-btn { min-width: 128px; min-height: 43px; font-size: .8rem; }
+  .played-card { width: clamp(64px, 18vw, 90px); }
+  .trick-pos-0 { top: 55%; }
+  .trick-pos-1 { left: 32%; top: 47%; }
+  .trick-pos-2 { top: 31%; }
+  .trick-pos-3 { left: 68%; top: 47%; }
 }
 
 @media (min-width: 681px) and (max-width: 900px) {
-  .opp-img { height: 42vw; bottom: 38%; }
-  .opp-center { height: 32vw; bottom: 46%; }
+  .opp-img { height: 32vw; bottom: 50%; }
+  .opp-center { height: 25vw; bottom: 56%; }
   .opp-left { left: -48px; }
   .opp-right { right: -48px; }
   .seat-left { left: 21%; }
@@ -299,10 +356,10 @@ input {
 }
 @media (min-width: 900px) {
   .table-wrap { min-height: 480px; }
-  .opp-img { height: 71%; bottom: 35%; }
-  .opp-center { height: 59%; bottom: 43%; }
+  .opp-img { height: 44%; bottom: 52%; }
+  .opp-center { height: 34%; bottom: 58%; }
 }
 @media (max-height: 650px) and (min-width: 681px) {
-  #hand { --hand-card: clamp(108px, 11.5vw, 170px); }
+  .game-screen { --hand-card: clamp(108px, 11.5vw, 170px); }
   .bid-panel { bottom: 180px; min-height: 180px; }
 }

@@ -16,6 +16,7 @@ let waiting = false, actionTimer = null, botTimer = null, pendingRevision = null
 let actionQueue = [], draining = false;
 const queuedActions = new Set();
 let endShownFor = '';
+let bidChoiceOpen = false, bidChoiceKey = '';
 
 function toast(msg, ms = 2600) {
   const t = $('toast');
@@ -30,7 +31,7 @@ function showScreen(id) {
 }
 function err(msg) { $('start-error').textContent = msg; }
 function playerName(pid) { return cur?.players?.[pid]?.name || '?'; }
-const ASSET_VERSION = '21';
+const ASSET_VERSION = '23';
 function cardFile(card) { return `assets/cards/${E.cardId(card)}.jpg?v=${ASSET_VERSION}`; }
 function modelFile(card) { return `assets/models/${E.cardId(card)}.glb?v=${ASSET_VERSION}`; }
 
@@ -246,7 +247,9 @@ function scheduleBots() {
   if (!localMode && !isHost) return;
   const pid = E.currentTurnPid(cur);
   if (!pid || !cur.players?.[pid]?.bot) return;
-  botTimer = setTimeout(() => applyBotMove(pid), 680 + Math.random() * 520);
+  const trickPause = cur.status === 'playing' && cur.trick && !cur.trick.plays.length && cur.lastTrick && cur.move?.t === 'trick';
+  const delay = trickPause ? 2300 + Math.random() * 500 : (cur.status === 'bidding' ? 1250 + Math.random() * 650 : 680 + Math.random() * 520);
+  botTimer = setTimeout(() => applyBotMove(pid), delay);
 }
 async function applyBotMove(expectedPid) {
   if (!cur || !['bidding', 'playing'].includes(cur.status)) return;
@@ -291,6 +294,11 @@ function isRevealedPartner(pid) {
   if (cur.status === 'finished' || cur.rufRevealed) return pid === c.partner;
   return pid === c.partner && (cur.tricks || []).some(t => t.plays.some(p => p.pid === pid && p.card.s === c.suit && p.card.r === 'A'));
 }
+function bidBubble(pid) {
+  if (cur?.status !== 'bidding' || cur.move?.t !== 'bid' || cur.move?.pid !== pid) return '';
+  const pass = cur.move.bid?.type === 'pass';
+  return `<div class="bid-bubble ${pass ? 'pass' : 'play'}">${pass ? 'Ich bin weg' : 'Ich spiele'}</div>`;
+}
 const OPPONENTS = [
   { key: 'left', label: 'Links', img: 'sepp' },
   { key: 'center', label: 'Mitte', img: 'vroni' },
@@ -306,11 +314,12 @@ function renderSeats() {
     const roles = [isCaller(pid) ? 'Ansager' : '', isRevealedPartner(pid) ? 'Partner' : ''].filter(Boolean).join(' · ');
     let state = 'bereit';
     if (pid === active) state = cur.status === 'bidding' ? 'überlegt' : 'am Zug';
-    else if (bid) state = bid.type === 'pass' ? 'weiter' : E.contractLabel(bid);
+    else if (cur.status === 'bidding' && bid) state = bid.type === 'pass' ? 'Ich bin weg' : 'Ich spiele';
     return `<div class="seat seat-${pos.key}${pid === active ? ' active' : ''}">
       <div class="position-label">${pos.label} · ${esc(p.name || '?')}</div>
       <div class="seat-status">${esc(state)}</div>
       <div class="seat-role">${esc(roles)}</div>
+      ${bidBubble(pid)}
     </div>`;
   }).join('');
   const figures = $('opponent-figures');
@@ -345,6 +354,9 @@ function renderTable() {
   $('contract-chip').textContent = contractText();
   const active = activePid();
   const mine = myTurn();
+  const handBar = $('hand-bar');
+  handBar.classList.toggle('active-turn', mine && cur.status === 'playing');
+  handBar.dataset.turnText = cur.status === 'bidding' ? 'Du bist mit der Ansage dran' : 'Du bist am Zug';
   const banner = $('turn-banner');
   banner.classList.toggle('your-turn', mine);
   if (cur.status === 'bidding') {
@@ -404,6 +416,32 @@ function renderBidPanel() {
   const prio = E.PRIORITY;
   const currentPrio = cur.bestBid ? (prio[cur.bestBid.type] || 0) : 0;
   const allowed = kind => (prio[kind] || 0) > currentPrio;
+  const canPlay = ['ruf', 'farbwenz', 'wenz', 'solo'].some(kind => allowed(kind) && (kind !== 'ruf' || validRuf.length));
+  const turnKey = `${cur.round || 0}:${activePid()}:${Object.keys(cur.bids || {}).length}`;
+  if (bidChoiceKey !== turnKey) {
+    bidChoiceKey = turnKey;
+    bidChoiceOpen = false;
+  }
+  const best = cur.bestBid ? `<div class="bid-title sub">${esc(playerName(cur.bestBid.pid))}: ${esc(E.contractLabel(cur.bestBid))}</div>` : '';
+
+  if (!bidChoiceOpen) {
+    panel.innerHTML = `<div class="bid-title">Du bist an der Reihe</div>${best}
+      <div class="bid-title sub">Wie am echten Tisch: erst sagen, ob du spielst — danach erst die Spielart wählen.</div>
+      <div class="bid-choice-row">
+        <button class="bid-btn pass-choice" data-pass-choice ${waiting ? 'disabled' : ''}>Ich bin weg</button>
+        <button class="bid-btn strong play-choice" data-open-choice ${canPlay && !waiting ? '' : 'disabled'}>Ich spiele</button>
+      </div>${canPlay ? '' : '<div class="bid-title sub">Das aktuelle Solo kann nicht überboten werden.</div>'}`;
+    const passBtn = panel.querySelector('[data-pass-choice]');
+    const openBtn = panel.querySelector('[data-open-choice]');
+    if (passBtn) passBtn.addEventListener('click', () => sendAction({ t: 'bid', kind: 'pass' }));
+    if (openBtn) openBtn.addEventListener('click', () => {
+      bidChoiceOpen = true;
+      renderBidPanel();
+    });
+    panel.classList.remove('hidden');
+    return;
+  }
+
   const rufButtons = allowed('ruf') ? validRuf.map(s => bidButton(`${E.SUIT_SYMBOLS[s]} ${E.SUIT_NAMES[s]}`, { t: 'bid', kind: 'ruf', suit: s })).join('') : '';
   const soloButtons = allowed('solo') ? E.SUITS.map(s => bidButton(`${E.SUIT_SYMBOLS[s]} ${E.SUIT_NAMES[s]}`, { t: 'bid', kind: 'solo', suit: s })).join('') : '';
   const farbwenzButtons = allowed('farbwenz') ? E.SUITS.map(s => bidButton(`${E.SUIT_SYMBOLS[s]} ${E.SUIT_NAMES[s]}`, { t: 'bid', kind: 'farbwenz', suit: s })).join('') : '';
@@ -411,12 +449,16 @@ function renderBidPanel() {
   if (allowed('ruf')) rows.push(`<div class="bid-row"><span>Sauspiel</span><div class="bid-actions">${rufButtons || '<span>kein Rufspiel möglich</span>'}</div></div>`);
   if (allowed('solo')) rows.push(`<div class="bid-row"><span>Solo</span><div class="bid-actions">${soloButtons}</div></div>`);
   if (allowed('farbwenz')) rows.push(`<div class="bid-row"><span>Farbwenz</span><div class="bid-actions">${farbwenzButtons}</div></div>`);
-  rows.push(`<div class="bid-row"><span>Spezial</span><div class="bid-actions">${allowed('wenz') ? bidButton('Wenz', { t: 'bid', kind: 'wenz' }, 'strong') : ''}${bidButton('Weg / passen', { t: 'bid', kind: 'pass' })}</div></div>`);
-  const best = cur.bestBid ? `<div class="bid-title sub">${esc(playerName(cur.bestBid.pid))}: ${esc(E.contractLabel(cur.bestBid))}</div>` : '';
-  panel.innerHTML = `<div class="bid-title">Was spielst du?</div>${best}<div class="bid-groups">${rows.join('')}</div>`;
+  rows.push(`<div class="bid-row"><span>Spezial</span><div class="bid-actions">${allowed('wenz') ? bidButton('Wenz', { t: 'bid', kind: 'wenz' }, 'strong') : ''}${bidButton('Ich bin weg', { t: 'bid', kind: 'pass' })}</div></div>`);
+  panel.innerHTML = `<div class="bid-title">Was spielst du?</div>${best}<div class="bid-groups">${rows.join('')}</div><button class="bid-btn back-choice" data-close-choice>← Zurück</button>`;
   panel.querySelectorAll('[data-bid]').forEach(btn => btn.addEventListener('click', () => {
     sendAction(JSON.parse(decodeURIComponent(btn.dataset.bid)));
   }));
+  const back = panel.querySelector('[data-close-choice]');
+  if (back) back.addEventListener('click', () => {
+    bidChoiceOpen = false;
+    renderBidPanel();
+  });
   panel.classList.remove('hidden');
 }
 function renderEnd() {
@@ -457,6 +499,10 @@ function renderGame() {
 let THREE = null, GLTFLoader = null, renderer = null, scene = null, camera = null, trickGroup = null, resize3d = null;
 let threeFailed = false, threeInit = false;
 const modelCache = new Map();
+// Flache, gross beschriftete Stichkarten sind wie bei etablierten Schafkopf-
+// Apps die primaere Leseebene. Die 3D-Karten bleiben als Assets erhalten,
+// werden aber nicht zusaetzlich darueber gelegt.
+const USE_3D_TRICK_CARDS = false;
 async function init3d() {
   if (threeInit || threeFailed) return;
   threeInit = true;
@@ -531,6 +577,10 @@ function trickToShow() {
 }
 async function syncTrick3d(force = false) {
   if (!renderer || !trickGroup || !cur) return;
+  if (!USE_3D_TRICK_CARDS) {
+    while (trickGroup.children.length) trickGroup.remove(trickGroup.children[0]);
+    return;
+  }
   const trick = trickToShow();
   const key = trick ? trick.plays.map(p => p.pid + E.cardId(p.card)).join('|') + ':' + trick.plays.length : 'empty';
   if (!force && trickGroup.userData.key === key) return;
@@ -558,15 +608,17 @@ async function syncTrick3d(force = false) {
 }
 function renderFallbackTrick() {
   const box = $('trick-fallback');
-  if (!threeFailed) { box.innerHTML = ''; return; }
   const trick = trickToShow();
-  if (!trick) { box.innerHTML = ''; return; }
-  const pos = [['54%','67%','-5deg'],['27%','48%','10deg'],['48%','29%','2deg'],['73%','48%','-10deg']];
+  if (!trick || !trick.plays.length) { box.innerHTML = ''; return; }
+  const rotations = ['-4deg', '7deg', '-2deg', '-7deg'];
   const myIndex = Math.max(0, cur.order.indexOf(myPid));
   box.innerHTML = trick.plays.map(p => {
     const rel = (cur.order.indexOf(p.pid) - myIndex + 4) % 4;
-    const [x,y,r] = pos[rel];
-    return `<img src="${cardFile(p.card)}" style="left:${x};top:${y};--rot:${r}" alt="">`;
+    const winner = trick.winner === p.pid ? ' · Stich' : '';
+    return `<div class="played-card trick-pos-${rel}${trick.winner === p.pid ? ' winner' : ''}" style="--rot:${rotations[rel]}">
+      <img src="${cardFile(p.card)}" alt="${esc(E.label(p.card))}">
+      <span>${esc(playerName(p.pid))}${winner}</span>
+    </div>`;
   }).join('');
 }
 
