@@ -33,6 +33,8 @@ let afterRoll = 0;
 let lastFxSeq = 0;
 let pendingCardTimer = null;
 let dismissedTradeKey = null;
+let debtDismissed = '';
+let debtDialogPid = null;
 const visuals = MonoBoard.create(E, TOKENS, TOKEN_COLORS, onSpaceClick);
 
 // Debug-Hook nur lokal (Tests): __mono.st()/act()/render()/setRandom()
@@ -170,6 +172,7 @@ function subscribeRoom() {
     if (host?.connected === false && cur.players?.[myPid]?.connected) {
       fb.runTransaction(ref, room => {
         if (room?.players?.[room.hostId]?.connected !== false || !room.players?.[myPid]?.connected) return;
+        if (room.status === 'playing' || room.props) E.normalizeState(room);
         room.hostId = myPid;
         return room;
       }, { applyLocally: false }).catch(() => {});
@@ -193,6 +196,7 @@ async function drainActions() {
       const key = Object.keys(cur.actions).sort()[0];
       if (!key) break;
       const result = await fb.runTransaction(ref, room => {
+        if (room && (room.status === 'playing' || room.props)) E.normalizeState(room);
         const action = room?.actions?.[key];
         if (!action || room.hostId !== host) return;
         delete room.actions[key];
@@ -281,6 +285,7 @@ async function hostStartGame() {
   try {
     const result = await fb.runTransaction(roomRef, room => {
       if (room?.hostId !== myPid || room.status !== phase) return;
+      if (room.status === 'playing' || room.props) E.normalizeState(room);
       const ids = connectedPlayers(room);
       if (ids.length < 2) return;
       room.order = ids;
@@ -351,6 +356,7 @@ function showDeed(i) {
 // ---------- Render ----------
 function renderGame() {
   if (!cur?.order) return;
+  E.normalizeState(cur);
   // Realtime Database speichert leere Objektfelder nicht.
   for (const key of ['out', 'pos', 'money', 'props', 'jailed', 'jailCards', 'mustRaise']) cur[key] ||= {};
   if (round !== (cur.round || 0)) {
@@ -423,6 +429,18 @@ function renderGame() {
   if (cur.status === 'finished') renderEnd();
   else hide('modal-end');
 
+  const token = debtToken();
+  if (!token) {
+    if ($('modal-debt').open) {
+      hide('modal-debt');
+      if (debtDialogPid && !cur.out?.[debtDialogPid] && !(debtInfo(debtDialogPid)?.short > 0)) toast('Schulden beglichen.');
+    }
+    debtDismissed = '';
+    debtDialogPid = null;
+  } else if ($('modal-debt').open) fillDebt();
+  const debtBlocked = $('modal-pass').open || $('modal-card').open || $('modal-auction').open || $('modal-trade-in').open;
+  if (token && token !== debtDismissed && !$('modal-debt').open && !debtBlocked && cur.status === 'playing') openDebt(false);
+
   if (handoff) {
     $('pass-to').textContent = 'Gib das Gerät an ' + cur.players[nextPlayer].name + ' weiter.';
     show('modal-pass');
@@ -434,7 +452,7 @@ function renderTurn() {
   const myTurn = active === myPid;
   const name = cur.players[active]?.name || 'Mitspieler';
   const raising = cur.mustRaise[myPid] !== undefined;
-  const funds = cur.money[myPid] || 0;
+  const funds = cur.money[myPid] ?? 0;
   const position = cur.pending?.space ?? cur.pos[active];
   const purchase = cur.phase === 'buy' && cur.pending && E.S[cur.pending.space];
   const playing = cur.status === 'playing';
@@ -463,9 +481,11 @@ function renderTurn() {
         show('btn-roll');
         break;
       case 'jail':
-        hint = 'Versuche einen Pasch oder nutze eine der anderen Optionen.';
+        hint = funds >= 50
+          ? 'Versuche einen Pasch, zahle 50 € oder nutze eine Karte. Grundstücke kannst du vorher belasten.'
+          : 'Dir fehlen ' + fmt(50 - funds) + ' für die Kaution. Verkaufe Gebäude oder nimm eine Hypothek auf.';
         $('btn-roll').textContent = 'Auf Pasch würfeln';
-        show('btn-roll');
+        show('btn-roll'); show('btn-manage'); show('btn-trade');
         if (funds >= 50) show('btn-jail-pay');
         if (cur.jailCards[myPid] > 0) show('btn-jail-card');
         break;
@@ -473,10 +493,10 @@ function renderTurn() {
         if (!purchase) break;
         hint = funds >= purchase.price
           ? 'Kaufen, versteigern oder ohne Kauf weiterspielen.'
-          : 'Dein Guthaben reicht für den Kauf nicht aus.';
+          : 'Dir fehlen ' + fmt(purchase.price - Math.max(0, funds)) + '. Nimm eine Hypothek auf, versteigere oder verzichte.';
         $('btn-buy').textContent = 'Für ' + fmt(purchase.price) + ' kaufen';
         $('btn-end').textContent = 'Ohne Kauf weiter';
-        show('btn-buy'); show('btn-auction'); show('btn-end');
+        show('btn-buy'); show('btn-auction'); show('btn-end'); show('btn-manage');
         break;
       case 'manage':
       case 'jailend':
@@ -492,10 +512,15 @@ function renderTurn() {
   }
   if (playing && !cur.auction && !cur.trade && raising) {
     buttons.forEach(hide);
-    title = 'Du musst Geld auftreiben';
-    hint = 'Nimm eine Hypothek auf, verkaufe Gebäude oder handele — oder erkläre Konkurs.';
+    const owed = debtInfo(myPid);
+    const who = owed ? creditorName(owed.to) : 'den Gläubiger';
+    title = 'Schulden begleichen';
+    hint = owed
+      ? 'Dir fehlen ' + fmt(owed.short) + ' an ' + who + '.'
+      : 'Begleiche die offenen Schulden.';
+    $('btn-manage').textContent = 'Gebäude / Hypothek';
     show('btn-manage'); show('btn-trade'); show('btn-bankrupt');
-  }
+  } else $('btn-manage').textContent = 'Bauen / Hypothek';
   if (isAnimating) hint = 'Die Figur zieht …';
   else if (!local && !connected) hint = 'Verbindung zum Spielraum wird hergestellt …';
   else if (pendingAction) hint = 'Zug wird übertragen …';
@@ -503,11 +528,84 @@ function renderTurn() {
   $('turn-banner').textContent = title;
   $('turn-hint').textContent = hint;
   $('turn-money').textContent = fmt(funds);
+  $('turn-money').classList.toggle('negative', funds < 0);
+  paintDebt(raising ? myPid : null);
   const field = $('current-space');
   field.dataset.space = position;
   field.textContent = E.S[position]?.name || '';
   field.classList.toggle('hidden', !E.S[position]);
   buttons.forEach(id => $(id).disabled = busy || (id === 'btn-buy' && purchase && funds < purchase.price));
+  document.querySelectorAll('#debt-props button, #manage-list button, #btn-debt-trade, #btn-debt-bankrupt, #btn-debt-yes').forEach(button => {
+    button.disabled = busy;
+  });
+}
+
+function debtInfo(pid) {
+  if (!cur || !pid) return null;
+  const balance = cur.money[pid] ?? 0;
+  const short = Math.max(0, -balance);
+  const to = cur.mustRaise && cur.mustRaise[pid];
+  if (to === undefined && short <= 0) return null;
+  return { to: to || 'bank', short, balance };
+}
+function debtToken() {
+  const info = debtInfo(myPid);
+  return info && info.short > 0 ? myPid + '|' + info.to + '|' + info.short : '';
+}
+function creditorName(to) {
+  if (!to || to === 'bank') return 'die Bank';
+  return (cur.players[to] && cur.players[to].name) || 'einen Mitspieler';
+}
+function ownedIds(pid) {
+  if (!cur?.props) return [];
+  return Object.keys(cur.props).map(Number).filter(i => Number.isInteger(i) && cur.props[i] && cur.props[i].owner === pid).sort((a, b) => a - b);
+}
+function debtOptions(pid) {
+  const mine = ownedIds(pid);
+  const options = [];
+  if (mine.some(i => cur.props[i].houses > 0)) options.push('Gebäude gleichmäßig verkaufen, halber Preis — immer zuerst vom vollsten Grundstück');
+  if (mine.some(i => !cur.props[i].mortgaged && !(E.S[i].group && E.GROUPS[E.S[i].group].some(j => (cur.props[j]?.houses || 0) > 0))))
+    options.push('Hypothek aufnehmen, halber Kaufpreis');
+  if (cur.order.some(id => id !== pid && !cur.out[id])) options.push('Mit einem Mitspieler handeln');
+  options.push('Konkurs erklären, wenn du nicht zahlen kannst oder aufgeben willst');
+  return options;
+}
+function paintDebt(pid) {
+  const info = pid ? debtInfo(pid) : null;
+  const strip = $('debt-strip');
+  if (!info || info.short <= 0) { strip.classList.add('hidden'); return; }
+  strip.classList.remove('hidden');
+  $('debt-strip-text').textContent = 'Offene Schuld: ' + fmt(info.short) + ' an ' + creditorName(info.to) + '.';
+  $('debt-strip-options').innerHTML = debtOptions(pid).map(item => '<li>' + esc(item) + '</li>').join('');
+}
+function fillDebt() {
+  const info = debtInfo(myPid);
+  if (!info) return;
+  const who = creditorName(info.to);
+  $('debt-lead').textContent = info.to === 'bank'
+    ? 'Du schuldest der Bank ' + fmt(info.short) + '.'
+    : who + ' hat eine Forderung von ' + fmt(info.short) + ' an dich.';
+  $('debt-short').textContent = fmt(info.short);
+  $('debt-balance').textContent = fmt(info.balance);
+  $('debt-creditor').textContent = info.to === 'bank' ? 'Bank' : who;
+  $('debt-options').innerHTML = debtOptions(myPid).map(item => '<li>' + esc(item) + '</li>').join('');
+  $('debt-props').innerHTML = propertyRows(myPid);
+  const broke = !ownedIds(myPid).some(i => cur.props[i].houses > 0 || !cur.props[i].mortgaged);
+  $('btn-debt-bankrupt').textContent = broke ? 'Konkurs erklären — keine weiteren Mittel' : 'Konkurs erklären';
+}
+function openDebt(confirming) {
+  fillDebt();
+  $('debt-confirm').classList.toggle('hidden', !confirming);
+  $('debt-actions').classList.toggle('hidden', confirming);
+  if (confirming) {
+    const info = debtInfo(myPid);
+    const who = info ? creditorName(info.to) : 'die Bank';
+    $('debt-confirm-text').textContent = 'Du scheidest aus. Gebäude werden zum halben Preis an die Bank verkauft. Dein Geld und deine Grundstücke gehen an ' + who + '. Bestehende Hypotheken bleiben, der neue Eigentümer zahlt darauf 10 % Zinsen.';
+  }
+  debtDialogPid = myPid;
+  show('modal-debt');
+  const busyNow = isAnimating || !!pendingAction || (!local && !connected);
+  document.querySelectorAll('#debt-props button, #btn-debt-trade, #btn-debt-bankrupt, #btn-debt-yes').forEach(button => { button.disabled = busyNow; });
 }
 
 function renderPlayers(active) {
@@ -517,16 +615,24 @@ function renderPlayers(active) {
     if (pid === active) classes.push('active');
     if (cur.out[pid]) classes.push('out');
     if (player.connected === false) classes.push('off');
-    const owned = Object.values(cur.props).filter(prop => prop.owner === pid).length;
+    if (cur.mustRaise[pid] !== undefined) classes.push('debt');
+    const owned = ownedIds(pid).length;
+    const balance = cur.money[pid] ?? 0;
+    const tags = [
+      pid === active && !cur.out[pid] ? '<span class="pl-tag now">am Zug</span>' : '',
+      cur.mustRaise[pid] !== undefined ? '<span class="pl-tag debt">Schulden</span>' : '',
+      cur.jailed[pid] !== undefined ? '<span class="pl-tag">Gefängnis</span>' : '',
+      cur.out[pid] ? '<span class="pl-tag">ausgeschieden</span>' : ''
+    ].join('');
     return `<div class="${classes.join(' ')}" data-pid="${pid}">
       <span class="ptoken" style="--piece-color:${TOKEN_COLORS[tokenIdx(pid, index)]}">${TOKENS[tokenIdx(pid, index)]}</span>
-      <span class="pl-name">${esc(player.name)}${!local && pid === myPid ? ' (du)' : ''}${cur.jailed[pid] !== undefined ? ' · Gefängnis' : ''}</span>
-      <span class="pl-money">${fmt(cur.money[pid] || 0)}</span>
+      <span class="pl-name">${esc(player.name)}${!local && pid === myPid ? ' (du)' : ''}${tags}</span>
+      <span class="pl-money${balance < 0 ? ' negative' : ''}">${fmt(balance)}</span>
       <span class="pl-props">${owned} Grundstücke</span>
     </div>`;
   }).join('');
 
-  const mine = Object.keys(cur.props).filter(key => cur.props[key].owner === myPid).map(Number).sort((a, b) => a - b);
+  const mine = ownedIds(myPid);
   $('props-count').textContent = mine.length;
   const properties = mine.map(i => {
     const space = E.S[i], prop = cur.props[i];
@@ -592,7 +698,7 @@ function renderTradeProps() {
   const to = $('trade-to').value;
   $('trade-take-card').checked = false;
   const mkList = (pid, container) => {
-    const list = cur.props ? Object.keys(cur.props).filter(k => cur.props[k].owner === pid && !cur.props[k].houses && !cur.props[k].mortgaged).map(Number).sort((a, b) => a - b) : [];
+    const list = ownedIds(pid).filter(i => !cur.props[i].houses && !cur.props[i].mortgaged);
     $(container).innerHTML = list.length
       ? list.map(i => `<label class="trade-prop"><input type="checkbox" value="${i}"><span class="chip" style="background:${E.S[i].group ? E.GROUP_CSS[E.S[i].group] : '#888'}"></span>${esc(E.S[i].name)}</label>`).join('')
       : '<div class="hint">keine tauschbaren Grundstücke</div>';
@@ -642,6 +748,11 @@ function fxLayerEl() {
 function anchorOf(pid) {
   const layer = fxLayerEl();
   const base = layer.getBoundingClientRect();
+  if (!pid || pid === 'bank') {
+    const board = $('board-center') || $('board');
+    const b = board.getBoundingClientRect();
+    return [b.left + b.width / 2 - base.left, b.top + b.height / 2 - base.top];
+  }
   const row = $('players-list').querySelector(`[data-pid="${pid}"]`);
   const boardPt = visuals.piecePoint(pid);
   const boardEl = $('board');
@@ -697,6 +808,13 @@ function playFx(fx) {
     if (fx.takeCard) flyEl('jcard', b, a, 400);
     if (fx.giveMoney) setTimeout(() => bumpMoney(fx.to, true), 1100);
     if (fx.takeMoney) setTimeout(() => bumpMoney(fx.from, true), 1100);
+  } else if (fx.k === 'buy') {
+    const space = document.querySelectorAll('#board .space')[fx.space];
+    if (space) {
+      space.classList.add('just-bought');
+      setTimeout(() => space.classList.remove('just-bought'), 700);
+    }
+    flyEl('deed', anchorOf('bank'), anchorOf(fx.pid));
   } else if (fx.k === 'out') {
     const at = anchorOf(fx.pid);
     const el = document.createElement('span');
@@ -714,29 +832,46 @@ function playFx(fx) {
 }
 
 // ---------- Verwaltung ----------
-function renderManage() {
-  const mine = cur.props ? Object.keys(cur.props).filter(k => cur.props[k].owner === myPid).map(Number).sort((a, b) => a - b) : [];
-  $('manage-list').innerHTML = mine.length ? mine.map(i => {
+function propertyRows(pid) {
+  const raising = cur.mustRaise[pid] !== undefined;
+  const mine = ownedIds(pid);
+  if (!mine.length) return '<p class="hint">Du besitzt noch nichts, was du verkaufen oder belasten kannst.</p>';
+  return mine.map(i => {
     const s = E.S[i], p = cur.props[i];
+    if (!s || !p) return '';
     const col = s.group ? E.GROUP_CSS[s.group] : '#888';
-    const ownAll = s.group && E.ownsGroup(cur, myPid, s.group);
-    const others = s.group ? E.GROUPS[s.group].filter(j => j !== i).map(j => cur.props[j]) : [];
-    const canBuild = ownAll && !p.mortgaged && p.houses < 5 && cur.money[myPid] >= s.house &&
-      others.every(prop => !prop.mortgaged && prop.houses >= p.houses);
+    const ownAll = !!(s.group && E.ownsGroup(cur, pid, s.group));
+    const group = s.group ? E.GROUPS[s.group] : [];
+    const others = group.filter(j => j !== i).map(j => cur.props[j]);
+    const groupHouses = group.some(j => (cur.props[j]?.houses || 0) > 0);
+    const canBuild = !raising && ownAll && !p.mortgaged && p.houses < 5 && (cur.money[pid] ?? 0) >= s.house &&
+      others.every(prop => prop && !prop.mortgaged && (prop.houses || 0) >= p.houses);
     const canSell = p.houses > 0 && others.every(prop => (prop?.houses || 0) <= p.houses);
-    const canMort = !p.mortgaged && !(s.group && E.GROUPS[s.group].some(j => cur.props[j] && cur.props[j].houses > 0));
-    const canUnmort = p.mortgaged && (cur.money[myPid] || 0) >= Math.ceil(s.price / 2 * 1.1);
+    const canMort = !p.mortgaged && !groupHouses;
+    const canUnmort = !raising && p.mortgaged && (cur.money[pid] ?? 0) >= Math.ceil(s.price / 2 * 1.1);
+    const notes = [];
+    if (!canMort && !p.mortgaged && groupHouses) notes.push('Hypothek erst, wenn alle Gebäude dieser Farbe verkauft sind.');
+    if (p.houses > 0 && !canSell) notes.push('Gleichmäßig verkaufen: zuerst ein Gebäude vom volleren Grundstück.');
+    if (p.mortgaged && !canUnmort) notes.push(raising ? 'Beliehen.' : 'Zum Ablösen fehlt Geld.');
     return `<div class="mg-row">
       <span class="chip" style="background:${col}"></span>
-      <span class="mg-name">${esc(s.name)}${p.mortgaged ? ' <em>(Hypothek)</em>' : ''} <span class="mg-buildings">${p.houses === 5 ? '<i class="hotel"></i>' : '<i class="house"></i>'.repeat(p.houses)}</span></span>
+      <span class="mg-name">${esc(s.name)}${p.mortgaged ? ' <em>(Hypothek)</em>' : ''} <span class="mg-buildings">${p.houses === 5 ? '<i class="hotel"></i>' : '<i class="house"></i>'.repeat(p.houses || 0)}</span></span>
       <span class="mg-btns">
-        ${canBuild ? `<button class="btn sm" data-a="build" data-i="${i}">${p.houses === 4 ? 'Hotel' : 'Haus'} bauen · −${s.house} €</button>` : ''}
-        ${canSell ? `<button class="btn sm" data-a="sellhouse" data-i="${i}">Gebäude verkaufen · +${Math.floor(s.house / 2)} €</button>` : ''}
-        ${canMort ? `<button class="btn sm" data-a="mortgage" data-i="${i}">Hypothek aufnehmen · +${Math.floor(s.price / 2)} €</button>` : ''}
-        ${canUnmort ? `<button class="btn sm" data-a="unmortgage" data-i="${i}">Hypothek ablösen · −${Math.ceil(s.price / 2 * 1.1)} €</button>` : ''}
+        ${canBuild ? `<button type="button" class="btn sm" data-a="build" data-i="${i}">${p.houses === 4 ? 'Hotel' : 'Haus'} bauen · −${s.house} €</button>` : ''}
+        ${canSell ? `<button type="button" class="btn sm" data-a="sellhouse" data-i="${i}">Gebäude verkaufen · +${Math.floor(s.house / 2)} €</button>` : ''}
+        ${canMort ? `<button type="button" class="btn sm" data-a="mortgage" data-i="${i}">Hypothek aufnehmen · +${Math.floor(s.price / 2)} €</button>` : ''}
+        ${canUnmort ? `<button type="button" class="btn sm" data-a="unmortgage" data-i="${i}">Hypothek ablösen · −${Math.ceil(s.price / 2 * 1.1)} €</button>` : ''}
       </span>
+      ${notes.length ? `<p class="mg-note">${notes.map(esc).join(' ')}</p>` : ''}
     </div>`;
-  }).join('') : '<div class="hint">Du besitzt noch nichts.</div>';
+  }).join('');
+}
+function renderManage() {
+  const raising = cur.mustRaise[myPid] !== undefined;
+  $('manage-hint').textContent = raising
+    ? 'Verkaufe Gebäude gleichmäßig und nimm danach Hypotheken auf, bis der Fehlbetrag gedeckt ist.'
+    : 'Bauen geht nur auf einer kompletten Farbgruppe, gleichmäßig und ohne Hypothek.';
+  $('manage-list').innerHTML = propertyRows(myPid);
 }
 
 // ---------- Ende ----------
@@ -764,6 +899,7 @@ function leaveRoom(silent = false) {
     fb.runTransaction(ref, room => {
       const player = room?.players?.[pid];
       if (!player) return;
+      if (room.props || room.status === 'playing') E.normalizeState(room);
       if (room.status === 'lobby') {
         delete room.players[pid];
         if (!Object.keys(room.players).length) return null;
@@ -847,7 +983,7 @@ function init() {
   $('btn-local-close').onclick = () => hide('modal-local');
   $('local-count').onchange = renderLocalNames;
   $('local-form').onsubmit = startLocal;
-  $('btn-local-ready').onclick = () => hide('modal-pass');
+  $('btn-local-ready').onclick = () => { hide('modal-pass'); if (cur?.order) renderGame(); };
   $('field-select').replaceChildren(...E.S.map((space, i) => new Option(space.name, i)));
   $('btn-field').onclick = () => onSpaceClick(Number($('field-select').value));
   $('current-space').onclick = () => onSpaceClick(Number($('current-space').dataset.space));
@@ -861,18 +997,30 @@ function init() {
   $('btn-buy').onclick = () => sendAction({ t: 'buy' });
   $('btn-auction').onclick = () => sendAction({ t: 'auction' });
   $('btn-end').onclick = () => sendAction({ t: 'end' });
-  $('btn-bankrupt').onclick = () => { if (confirm('Wirklich Konkurs erklären? Du scheidest aus.')) sendAction({ t: 'bankrupt' }); };
+  $('btn-bankrupt').onclick = () => openDebt(true);
+  $('btn-debt-bankrupt').onclick = () => openDebt(true);
+  $('btn-debt-yes').onclick = () => sendAction({ t: 'bankrupt' });
+  $('btn-debt-no').onclick = () => openDebt(false);
+  $('btn-debt-close').onclick = () => { debtDismissed = debtToken(); hide('modal-debt'); };
+  $('btn-debt-trade').onclick = () => { debtDismissed = debtToken(); hide('modal-debt'); renderTradeModal(); };
+  $('modal-debt').addEventListener('close', () => { if (!$('modal-debt').open) debtDismissed = debtDismissed || debtToken(); });
   $('btn-bid').onclick = () => { if (cur && cur.auction) sendAction({ t: 'bid', amount: cur.auction.high + bidAdd }); };
   $('btn-pass-auction').onclick = () => sendAction({ t: 'pass' });
   $('btn-trade').onclick = renderTradeModal;
   $('btn-trade-cancel').onclick = () => sendAction({ t: 'cancel' });
-  $('btn-manage').onclick = () => { renderManage(); show('modal-manage'); };
+  $('btn-manage').onclick = () => {
+    if (cur?.mustRaise?.[myPid] !== undefined) { debtDismissed = ''; openDebt(false); return; }
+    renderManage();
+    show('modal-manage');
+  };
   $('btn-close-manage').onclick = () => hide('modal-manage');
-  $('manage-list').addEventListener('click', e => {
+  function onLotAction(e) {
     const b = e.target.closest('button[data-a]');
-    if (!b) return;
+    if (!b || b.disabled) return;
     sendAction({ t: b.dataset.a, space: parseInt(b.dataset.i, 10) });
-  });
+  }
+  $('manage-list').addEventListener('click', onLotAction);
+  $('debt-props').addEventListener('click', onLotAction);
   $('btn-send-trade').onclick = () => {
     const to = $('trade-to').value;
     if (!to) return;
@@ -894,7 +1042,7 @@ function init() {
   $('btn-decline-trade').onclick = () => sendAction({ t: 'decline' });
   $('btn-trade-in-cancel').onclick = () => sendAction({ t: 'cancel' });
   $('btn-trade-spect-close').onclick = () => { dismissedTradeKey = JSON.stringify(cur?.trade); hide('modal-trade-in'); };
-  $('btn-card-close').onclick = () => hide('modal-card');
+  $('btn-card-close').onclick = () => { hide('modal-card'); if (cur?.order) renderGame(); };
   $('btn-deed-close').onclick = () => hide('modal-deed');
   $('token-pick').addEventListener('click', async e => {
     const b = e.target.closest('.tok-opt');
@@ -903,6 +1051,7 @@ function init() {
     try {
       await fb.runTransaction(roomRef, room => {
         if (!room || room.status !== 'lobby' || !room.players?.[myPid]) return;
+        if (room.props) E.normalizeState(room);
         room.players[myPid].token = t;
         return room;
       }, { applyLocally: false });
