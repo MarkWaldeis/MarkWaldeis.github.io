@@ -30,8 +30,9 @@ function showScreen(id) {
 }
 function err(msg) { $('start-error').textContent = msg; }
 function playerName(pid) { return cur?.players?.[pid]?.name || '?'; }
-function cardFile(card) { return `assets/cards/${E.cardId(card)}.jpg`; }
-function modelFile(card) { return `assets/models/${E.cardId(card)}.glb`; }
+const ASSET_VERSION = '21';
+function cardFile(card) { return `assets/cards/${E.cardId(card)}.jpg?v=${ASSET_VERSION}`; }
+function modelFile(card) { return `assets/models/${E.cardId(card)}.glb?v=${ASSET_VERSION}`; }
 
 // ---------- Firebase ----------
 async function ensureFb() {
