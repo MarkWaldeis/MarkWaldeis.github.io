@@ -17,6 +17,7 @@ let actionQueue = [], draining = false;
 const queuedActions = new Set();
 let endShownFor = '';
 let bidChoiceOpen = false, bidChoiceKey = '';
+let playEpoch = 0, nextRoundBusy = false, botStrikes = 0, botStrikeKey = '';
 
 function toast(msg, ms = 2600) {
   const t = $('toast');
@@ -241,30 +242,71 @@ async function hostStartGame() {
 }
 
 // ---------- Bots ----------
+function stopSchedulers() {
+  playEpoch++;
+  clearTimeout(botTimer);
+  botTimer = null;
+  clearTimeout(actionTimer);
+  actionTimer = null;
+  waiting = false;
+  pendingRevision = null;
+  bidChoiceOpen = false;
+  bidChoiceKey = '';
+  botStrikes = 0;
+  botStrikeKey = '';
+  actionQueue.length = 0;
+  queuedActions.clear();
+}
+function dismissEnd() {
+  endShownFor = '';
+  hide('modal-end');
+}
 function scheduleBots() {
   clearTimeout(botTimer);
+  botTimer = null;
   if (!cur || !['bidding', 'playing'].includes(cur.status)) return;
   if (!localMode && !isHost) return;
   const pid = E.currentTurnPid(cur);
   if (!pid || !cur.players?.[pid]?.bot) return;
   const trickPause = cur.status === 'playing' && cur.trick && !cur.trick.plays.length && cur.lastTrick && cur.move?.t === 'trick';
   const delay = trickPause ? 2300 + Math.random() * 500 : (cur.status === 'bidding' ? 1250 + Math.random() * 650 : 680 + Math.random() * 520);
-  botTimer = setTimeout(() => applyBotMove(pid), delay);
+  const epoch = playEpoch;
+  const round = cur.round || 0;
+  const revision = E.revision(cur);
+  botTimer = setTimeout(() => applyBotMove(pid, epoch, round, revision), delay);
 }
-async function applyBotMove(expectedPid) {
-  if (!cur || !['bidding', 'playing'].includes(cur.status)) return;
+function botMayRetry(key) {
+  if (botStrikeKey !== key) { botStrikeKey = key; botStrikes = 0; }
+  botStrikes++;
+  return botStrikes <= 4;
+}
+async function applyBotMove(expectedPid, epoch, round, revision) {
+  if (epoch !== playEpoch || !cur || !['bidding', 'playing'].includes(cur.status)) return;
+  if ((cur.round || 0) !== round || E.revision(cur) !== revision) return;
   if (localMode) {
     const pid = E.currentTurnPid(cur);
-    if (!pid || !cur.players[pid]?.bot) return;
+    if (!pid || pid !== expectedPid || !cur.players[pid]?.bot) return;
     const action = E.botAction(cur, pid);
-    if (action) applyLocal(action, pid);
+    if (!action) {
+      if (botMayRetry(revision + ':leer')) scheduleBots();
+      return;
+    }
+    const result = E.applyAction(cur, pid, action);
+    if (!result.ok) {
+      if (botMayRetry(revision + ':' + result.err)) scheduleBots();
+      return;
+    }
+    botStrikes = 0;
+    renderGame();
+    scheduleBots();
     return;
   }
-  if (!isHost) return;
+  if (!isHost || !roomRef || !fb) return;
   try {
     await fb.runTransaction(roomRef, state => {
       if (!state || state.hostId !== myPid || !['bidding', 'playing'].includes(state.status)) return;
       E.normalizeState(state);
+      if ((state.round || 0) !== round || E.revision(state) !== revision) return;
       const pid = E.currentTurnPid(state);
       if (!pid || pid !== expectedPid || !state.players?.[pid]?.bot) return;
       const action = E.botAction(state, pid);
@@ -272,7 +314,9 @@ async function applyBotMove(expectedPid) {
       const applied = E.applyAction(state, pid, action);
       return applied.ok ? state : undefined;
     }, { applyLocally: false });
-  } catch (_) { /* nächster Raum-Update versucht erneut */ }
+  } catch (_) {
+    if (epoch === playEpoch && botMayRetry(revision + ':netz')) scheduleBots();
+  }
 }
 
 // ---------- Spielfeld ----------
@@ -339,19 +383,38 @@ function renderScore() {
     $('score-strip').innerHTML = `<span>Spieler: ${pts.spieler || 0}</span><span>Gegner: ${pts.gegner || 0}</span><span>Stich ${Math.min(8, (cur.tricks || []).length + 1)}/8</span>`;
   }
 }
-function contractText() {
+function suitMark(suit) {
+  return `${E.SUIT_SYMBOLS[suit] || ''} ${E.SUIT_NAMES[suit] || ''}`.trim();
+}
+function gameCall(contract) {
+  if (!contract) return '';
+  if (contract.type === 'ramsch') return 'Ramsch · niemand hat angesagt';
+  if (contract.type === 'ruf') return `Sauspiel · sucht die ${suitMark(contract.suit)}-Sau`;
+  if (contract.type === 'solo') return `${suitMark(contract.suit)}-Solo`;
+  if (contract.type === 'wenz') return 'Wenz';
+  if (contract.type === 'farbwenz') return `${suitMark(contract.suit)}-Wenz`;
+  return E.contractLabel(contract);
+}
+function roundCallText() {
   if (!cur) return '';
-  if (cur.status === 'bidding') {
-    if (cur.bestBid) return `Ansage: ${playerName(cur.bestBid.pid)} · ${E.contractLabel(cur.bestBid)}`;
-    return 'Ansagephase — wer spielt?';
+  if (cur.status === 'playing' || cur.status === 'finished') {
+    const call = gameCall(cur.contract);
+    if (!call) return '';
+    if (!cur.contract || cur.contract.type === 'ramsch' || !cur.contract.caller) return call;
+    return `${playerName(cur.contract.caller)} spielt ${call}`;
   }
-  if (!cur.contract) return '';
-  let extra = '';
-  if (cur.contract.type === 'ruf') extra = ` · ${E.SUIT_SYMBOLS[cur.contract.suit]} ${E.SUIT_NAMES[cur.contract.suit]}-Ass`;
-  return E.contractLabel(cur.contract) + extra;
+  if (cur.status === 'bidding') {
+    if (!cur.bestBid) return 'Ansage · wer spielt?';
+    return `Ansage · ${playerName(cur.bestBid.pid)}: ${gameCall(cur.bestBid)}`;
+  }
+  return '';
 }
 function renderTable() {
-  $('contract-chip').textContent = contractText();
+  const call = roundCallText();
+  const bar = $('round-call');
+  bar.textContent = call;
+  bar.classList.toggle('is-live', !!cur.contract && (cur.status === 'playing' || cur.status === 'finished'));
+  $('contract-chip').textContent = '';
   const active = activePid();
   const mine = myTurn();
   const handBar = $('hand-bar');
@@ -634,6 +697,8 @@ function renderFallbackTrick() {
 
 // ---------- Start / lokale Runde ----------
 function startBots() {
+  stopSchedulers();
+  dismissEnd();
   myPid = 'me';
   cur = {
     status: 'lobby',
@@ -647,38 +712,64 @@ function startBots() {
   };
   localMode = true;
   soloMode = true;
-  endShownFor = '';
   E.deal(cur);
   showScreen('screen-game');
   renderGame();
   scheduleBots();
 }
 async function nextRound() {
-  if (!cur) return;
-  hide('modal-end');
-  endShownFor = '';
-  if (localMode) {
-    E.deal(cur);
-    renderGame();
-    scheduleBots();
+  if (nextRoundBusy) return;
+  if (!cur || cur.status !== 'finished') {
+    dismissEnd();
     return;
   }
-  if (!isHost) return;
-  const fresh = await fb.get(roomRef);
-  if (!fresh.exists()) return;
-  const state = fresh.val();
-  state.actions = null;
-  E.deal(state);
-  await fb.set(roomRef, state);
+  nextRoundBusy = true;
+  const again = $('btn-again');
+  if (again) again.disabled = true;
+  const wasLocal = localMode;
+  const wasHost = isHost;
+  stopSchedulers();
+  dismissEnd();
+  const epoch = playEpoch;
+  try {
+    if (wasLocal) {
+      E.deal(cur);
+      if (epoch !== playEpoch) return;
+      renderGame();
+      scheduleBots();
+      return;
+    }
+    if (!wasHost || !roomRef || !fb) return;
+    const fresh = await fb.get(roomRef);
+    if (epoch !== playEpoch || !cur) return;
+    if (!fresh.exists()) {
+      toast('Der Raum ist nicht mehr da.');
+      return;
+    }
+    const state = fresh.val();
+    E.normalizeState(state);
+    state.actions = null;
+    E.deal(state);
+    await fb.set(roomRef, state);
+  } catch (_) {
+    if (epoch === playEpoch && cur && cur.status === 'finished') {
+      endShownFor = '';
+      renderEnd();
+      toast('Nächste Runde konnte nicht gestartet werden.');
+    }
+  } finally {
+    nextRoundBusy = false;
+  }
 }
 function leaveRoom(silent = false) {
+  stopSchedulers();
+  dismissEnd();
   if (roomRef && fb && myPid) {
     fb.update(fb.child(roomRef, 'players/' + myPid), { connected: false }).catch(() => {});
     fb.off(roomRef);
   }
   roomRef = null; roomCode = null; joined = false; isHost = false; cur = null;
   localMode = false; soloMode = false;
-  clearTimeout(botTimer);
   if (!silent) showScreen('screen-start');
 }
 
