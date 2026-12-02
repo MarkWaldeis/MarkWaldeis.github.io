@@ -63,6 +63,41 @@ const Mono = (() => {
   }
   function roll() { return [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)]; }
 
+  // Realtime Database macht aus Objekten mit nur numerischen Schlüsseln ein Array
+  // (mit Lücken). Genau so sehen frühe, billige Straßen aus — und genau dann braucht
+  // jemand eine Hypothek. Ein nicht-numerischer Schlüssel hält props ein Objekt.
+  const PROPS_KEEP = 'k';
+  function isLot(p) { return !!p && typeof p === 'object' && typeof p.owner === 'string'; }
+  function normalizeProps(st) {
+    const src = st.props;
+    const out = { [PROPS_KEEP]: 1 };
+    if (src && typeof src === 'object') {
+      for (const k of Object.keys(src)) if (isLot(src[k])) out[k] = src[k];
+    }
+    st.props = out;
+  }
+  function normalizeState(st) {
+    if (!st || typeof st !== 'object') return st;
+    if (st.status === 'playing' || st.props || st.money) {
+      if (!st.mustRaise || typeof st.mustRaise !== 'object' || Array.isArray(st.mustRaise)) st.mustRaise = {};
+      if (!st.out || typeof st.out !== 'object' || Array.isArray(st.out)) st.out = {};
+      if (!st.pos || typeof st.pos !== 'object') st.pos = {};
+      if (!st.money || typeof st.money !== 'object') st.money = {};
+      if (!st.jailed || typeof st.jailed !== 'object' || Array.isArray(st.jailed)) st.jailed = {};
+      if (!st.jailCards || typeof st.jailCards !== 'object' || Array.isArray(st.jailCards)) st.jailCards = {};
+      if (!Array.isArray(st.log)) st.log = [];
+      normalizeProps(st);
+      for (const pid of st.order || []) {
+        if ((st.money[pid] || 0) < 0 && st.mustRaise[pid] === undefined && !st.out[pid]) st.mustRaise[pid] = 'bank';
+      }
+    }
+    return st;
+  }
+  function lot(st, idx) { const p = st.props && st.props[idx]; return isLot(p) ? p : null; }
+  function eachLot(st, fn) {
+    for (const k of Object.keys(st.props || {})) if (isLot(st.props[k])) fn(Number(k), st.props[k]);
+  }
+
   // ---------- Karten (Daten + Interpreter — JSON-serialisierbar für Firebase) ----------
   function runCard(st, pid, card) {
     const fx = card.fx;
@@ -129,29 +164,53 @@ const Mono = (() => {
   }
 
   // ---------- Basisoperationen ----------
-  function pay(st, from, to, amount) {
-    if (from) st.money[from] -= amount;
-    if (to) st.money[to] += amount;
+  function pay(st, from, to, amount, label) {
+    if (!amount) return;
+    if (from) st.money[from] = (st.money[from] || 0) - amount;
+    if (to) st.money[to] = (st.money[to] || 0) + amount;
+    const what = label ? ' ' + label : '';
     if (from && to) {
-      log(st, name(st, from) + ' zahlt ' + amount + ' € an ' + name(st, to));
+      log(st, name(st, from) + ' zahlt ' + amount + ' €' + what + ' an ' + name(st, to));
       pushFx(st, { k: 'pay', from, to, v: amount });
+    } else if (from) {
+      log(st, name(st, from) + ' zahlt ' + amount + ' €' + what + ' an die Bank');
+      pushFx(st, { k: 'pay', from, to: 'bank', v: amount });
+    } else if (to) {
+      log(st, name(st, to) + ' erhält ' + amount + ' € von der Bank');
+      pushFx(st, { k: 'pay', from: 'bank', to, v: amount });
     }
-    else if (from) log(st, name(st, from) + ' zahlt ' + amount + ' € an die Bank');
-    else if (to) log(st, name(st, to) + ' erhält ' + amount + ' € von der Bank');
     checkBankrupt(st, from, to);
   }
+  // Wer mehrere Mitspieler nacheinander zahlen muss, zahlt nur so weit, wie das
+  // Geld reicht. Der Rest wartet, bis die Schuld beglichen ist — oder entfällt beim Konkurs.
+  function payList(st, from, items) {
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!it || st.out[it.to]) continue;
+      pay(st, from, it.to, it.amount, it.label);
+      if ((st.money[from] || 0) < 0) {
+        const rest = items.slice(i + 1).filter(x => x && !st.out[x.to]);
+        if (rest.length) {
+          st.oweQueue = st.oweQueue || {};
+          st.oweQueue[from] = rest;
+        }
+        return;
+      }
+    }
+  }
   function payEachPlayer(st, from, amount) {
-    for (const pid of st.order) { if (pid !== from && !st.out[pid]) pay(st, from, pid, amount); }
+    const items = [];
+    for (const pid of st.order) if (pid !== from && !st.out[pid]) items.push({ to: pid, amount });
+    payList(st, from, items);
   }
   function receiveFromEach(st, to, amount) {
     for (const pid of st.order) { if (pid !== to && !st.out[pid]) pay(st, pid, to, amount); }
   }
   function payPerBuilding(st, pid, perHouse, perHotel) {
     let cost = 0;
-    for (const k in st.props) {
-      const p = st.props[k];
+    eachLot(st, (idx, p) => {
       if (p.owner === pid && p.houses > 0) cost += p.houses === 5 ? perHotel : perHouse * p.houses;
-    }
+    });
     if (cost > 0) pay(st, pid, null, cost); else log(st, name(st, pid) + ' hat keine Gebäude — nichts zu zahlen');
   }
   function movePlayerTo(st, pid, idx, collect) {
@@ -182,7 +241,7 @@ const Mono = (() => {
   }
 
   // ---------- Miete / Feldauflösung ----------
-  function ownsGroup(st, pid, group) { return GROUPS[group].every(i => st.props[i] && st.props[i].owner === pid); }
+  function ownsGroup(st, pid, group) { return GROUPS[group].every(i => lot(st, i)?.owner === pid); }
   function rentFor(st, idx, dice) {
     const s = S[idx], p = st.props[idx];
     if (s.t === 'bahn') { const n = [5, 15, 25, 35].filter(i => st.props[i] && st.props[i].owner === p.owner).length; return 25 * Math.pow(2, n - 1); }
@@ -216,9 +275,8 @@ const Mono = (() => {
         st.pending = { kind: 'buy', space: idx };
         st.phase = 'buy';
       } else if (pr.owner !== pid && !pr.mortgaged) {
-        const rent = rentFor(st, idx, st.dice[0] + st.dice[1]);
-        log(st, name(st, pid) + ' zahlt ' + rent + ' € Miete an ' + name(st, pr.owner));
-        pay(st, pid, pr.owner, rent);
+        const rent = rentFor(st, idx, (st.dice ? st.dice[0] + st.dice[1] : 0));
+        pay(st, pid, pr.owner, rent, 'Miete');
         st.rentBoost = null;
         st.phase = 'manage';
       } else st.phase = 'manage';
@@ -229,41 +287,112 @@ const Mono = (() => {
   }
 
   function checkBankrupt(st, debtor, creditor) {
-    if (!debtor || st.money[debtor] >= 0) return;
+    if (!debtor || (st.money[debtor] || 0) >= 0) return;
     // Kein automatischer Bankrott: Der Spieler darf immer erst Geld auftreiben
     // (Hypothek, Gebäude verkaufen, handeln) und entscheidet selbst über Konkurs.
     st.mustRaise = st.mustRaise || {};
     st.mustRaise[debtor] = creditor || 'bank';
   }
   function totalAssets(st, pid) {
-    let v = st.money[pid];
-    for (const k in st.props) {
-      const p = st.props[k];
-      if (p.owner !== pid) continue;
-      if (!p.mortgaged) v += Math.floor(S[k].price / 2);
-      v += Math.floor(S[k].house * p.houses / 2);
-    }
+    let v = st.money[pid] || 0;
+    eachLot(st, (idx, p) => {
+      if (p.owner !== pid) return;
+      if (!p.mortgaged) v += Math.floor(S[idx].price / 2);
+      v += Math.floor((S[idx].house || 0) * (p.houses || 0) / 2);
+    });
     return v;
   }
+  function livingCreditor(st, creditor) {
+    if (!creditor || creditor === 'bank') return null;
+    if (!st.order.includes(creditor) || st.out[creditor]) return null;
+    return creditor;
+  }
+  function liquidateBuildings(st, pid) {
+    let gain = 0;
+    eachLot(st, (idx, p) => {
+      if (p.owner !== pid || !(p.houses > 0)) return;
+      gain += Math.floor((S[idx].house || 0) * p.houses / 2);
+      p.houses = 0;
+    });
+    if (gain > 0) {
+      st.money[pid] = (st.money[pid] || 0) + gain;
+      log(st, name(st, pid) + ' verkauft alle Gebäude an die Bank für ' + gain + ' €');
+      pushFx(st, { k: 'pay', from: 'bank', to: pid, v: gain });
+    }
+    return gain;
+  }
+  function finishIfAlone(st) {
+    const alive = st.order.filter(x => !st.out[x]);
+    if (alive.length <= 1) {
+      st.status = 'finished';
+      st.winner = alive[0] || null;
+      st.phase = 'over';
+      if (alive[0]) log(st, name(st, alive[0]) + ' gewinnt!');
+      return true;
+    }
+    return false;
+  }
   function declareBankrupt(st, pid, creditor) {
+    liquidateBuildings(st, pid);
+    const heir = livingCreditor(st, creditor);
+    // Der Gläubiger hat die Forderung schon gutgeschrieben bekommen, auch den Teil,
+    // den der Schuldner nicht hatte. Der Fehlbetrag wird zurückgebucht.
+    if (heir && (st.money[pid] || 0) < 0) {
+      const short = -(st.money[pid] || 0);
+      st.money[heir] = (st.money[heir] || 0) - short;
+      st.money[pid] = 0;
+      log(st, name(st, heir) + ' erhält nur das vorhandene Vermögen (' + short + ' € zurückgebucht)');
+    }
+    const cash = Math.max(0, st.money[pid] || 0);
+    if (heir && cash > 0) {
+      st.money[pid] -= cash;
+      st.money[heir] = (st.money[heir] || 0) + cash;
+      log(st, name(st, heir) + ' erhält ' + cash + ' €');
+    }
+    st.money[pid] = 0;
+    const mortgaged = [];
+    eachLot(st, (idx, p) => {
+      if (p.owner !== pid) return;
+      if (heir) {
+        p.owner = heir;
+        p.houses = 0;
+        if (p.mortgaged) mortgaged.push(idx);
+      } else {
+        delete st.props[idx];
+      }
+    });
+    const cards = st.jailCards[pid] || 0;
+    if (cards > 0 && heir) st.jailCards[heir] = (st.jailCards[heir] || 0) + cards;
+    st.jailCards[pid] = 0;
     st.out[pid] = true;
     delete st.mustRaise[pid];
-    log(st, name(st, pid) + ' ist bankrott!');
-    pushFx(st, { k: 'out', pid });
-    for (const k in st.props) {
-      const p = st.props[k];
-      if (p.owner !== pid) continue;
-      if (creditor && creditor !== 'bank' && st.order.includes(creditor)) { p.owner = creditor; }
-      else { p.owner = null; p.houses = 0; p.mortgaged = false; }
+    delete st.jailed[pid];
+    if (st.oweQueue) {
+      delete st.oweQueue[pid];
+      if (!Object.keys(st.oweQueue).length) delete st.oweQueue;
     }
-    const alive = st.order.filter(x => !st.out[x]);
-    if (alive.length === 1) { st.status = 'finished'; st.winner = alive[0]; log(st, name(st, alive[0]) + ' gewinnt!'); }
+    if (st.afterDebt) delete st.afterDebt;
+    log(st, name(st, pid) + ' ist bankrott' + (heir ? ' und übergibt den Besitz an ' + name(st, heir) : ' — der Besitz geht an die Bank') + '!');
+    pushFx(st, { k: 'out', pid });
+    if (heir && mortgaged.length) {
+      let interest = 0;
+      for (const idx of mortgaged) interest += Math.ceil(Math.floor(S[idx].price / 2) * 0.1);
+      if (interest > 0) {
+        log(st, name(st, heir) + ' zahlt 10 % Zinsen auf übernommene Hypotheken');
+        pay(st, heir, null, interest, 'Hypothekenzinsen');
+      }
+    }
+    finishIfAlone(st);
   }
 
   // ---------- Zugablauf ----------
   function nextTurn(st) {
+    if (finishIfAlone(st)) return;
     const n = st.order.length;
-    do { st.turn = (st.turn + 1) % n; } while (st.out[st.order[st.turn]]);
+    for (let i = 0; i < n; i++) {
+      st.turn = (st.turn + 1) % n;
+      if (!st.out[st.order[st.turn]]) break;
+    }
     st.doubles = 0; st.pending = null; st.trade = null; st.auction = null;
     st.phase = st.jailed[st.order[st.turn]] !== undefined ? 'jail' : 'roll';
   }
@@ -279,15 +408,7 @@ const Mono = (() => {
   }
 
   function applyAction(st, pid, a) {
-    // RTDB löscht leere Objekte — defensiv initialisieren
-    st.mustRaise = st.mustRaise || {};
-    st.out = st.out || {};
-    st.pos = st.pos || {};
-    st.money = st.money || {};
-    st.props = st.props || {};
-    st.jailed = st.jailed || {};
-    st.jailCards = st.jailCards || {};
-    st.log = st.log || [];
+    normalizeState(st);
     if (st.status !== 'playing') return { ok: false, err: 'Spiel läuft nicht' };
     const me = st.order[st.turn];
     if (st.out[pid]) return { ok: false, err: 'Ausgeschieden' };
@@ -310,8 +431,10 @@ const Mono = (() => {
       case 'roll': {
         if (st.phase === 'jail') {
           if (a.mode === 'pay') {
-            if (st.money[pid] < 50) return { ok: false, err: 'Nicht genug Geld' };
-            pay(st, pid, null, 50); delete st.jailed[pid]; st.phase = 'roll';
+            if ((st.money[pid] || 0) < 50) return { ok: false, err: 'Nicht genug Geld — erst Gebäude verkaufen oder eine Hypothek aufnehmen.' };
+            pay(st, pid, null, 50, 'Gefängnis');
+            delete st.jailed[pid];
+            st.phase = 'roll';
             return { ok: true };
           }
           if (a.mode === 'card') {
@@ -326,7 +449,18 @@ const Mono = (() => {
           if (st.dice[0] === st.dice[1]) { delete st.jailed[pid]; movePlayer(st, pid, st.dice[0] + st.dice[1]); }
           else {
             st.jailed[pid]++;
-            if (st.jailed[pid] >= 3) { log(st, name(st, pid) + ' muss 50 € zahlen'); pay(st, pid, null, 50); delete st.jailed[pid]; movePlayer(st, pid, st.dice[0] + st.dice[1]); }
+            if (st.jailed[pid] >= 3) {
+              const steps = st.dice[0] + st.dice[1];
+              log(st, name(st, pid) + ' muss 50 € zahlen, um das Gefängnis zu verlassen');
+              pay(st, pid, null, 50, 'Gefängnis');
+              if (st.mustRaise[pid] !== undefined) {
+                st.afterDebt = { steps, leaveJail: true };
+                st.phase = 'manage';
+              } else {
+                delete st.jailed[pid];
+                movePlayer(st, pid, steps);
+              }
+            }
             else { log(st, name(st, pid) + ' bleibt im Gefängnis'); st.phase = 'jailend'; }
           }
           return { ok: true };
@@ -350,6 +484,7 @@ const Mono = (() => {
         pay(st, pid, null, s.price);
         st.props[idx] = { owner: pid, houses: 0, mortgaged: false };
         log(st, name(st, pid) + ' kauft ' + s.name + ' für ' + s.price + ' €');
+        pushFx(st, { k: 'buy', pid, space: idx, v: s.price });
         finishPurchase(st, pid);
         return { ok: true };
       }
@@ -367,8 +502,8 @@ const Mono = (() => {
         if (s.t !== 'prop' || p.mortgaged) return { ok: false, err: 'Hier kann nicht gebaut werden' };
         if (!ownsGroup(st, pid, s.group)) return { ok: false, err: 'Du brauchst die ganze Farbgruppe' };
         if (p.houses >= 5) return { ok: false, err: 'Hotel erreicht' };
-        const others = GROUPS[s.group].filter(i => i !== idx).map(i => st.props[i]);
-        if (others.some(o => o.mortgaged || o.houses < p.houses)) return { ok: false, err: 'Gleichmäßig bauen (erst die anderen)' };
+        const others = GROUPS[s.group].filter(i => i !== idx).map(i => lot(st, i));
+        if (others.some(o => !o || o.mortgaged || o.houses < p.houses)) return { ok: false, err: 'Gleichmäßig bauen (erst die anderen)' };
         if (st.money[pid] < s.house) return { ok: false, err: 'Nicht genug Geld' };
         pay(st, pid, null, s.house);
         p.houses++;
@@ -378,25 +513,29 @@ const Mono = (() => {
       }
       case 'sellhouse': {
         if (!ownProp(st, pid, a.space)) return { ok: false, err: 'Nicht dein Grundstück' };
-        const idx = a.space, s = S[idx], p = st.props[idx];
-        if (p.houses <= 0) return { ok: false, err: 'Kein Gebäude' };
-        const others = GROUPS[s.group].filter(i => i !== idx).map(i => st.props[i]);
-        if (others.some(o => o.houses > p.houses)) return { ok: false, err: 'Gleichmäßig abreißen' };
+        const idx = a.space, s = S[idx], p = lot(st, idx);
+        if (!s || s.t !== 'prop') return { ok: false, err: 'Hier steht kein Gebäude' };
+        if (!(p.houses > 0)) return { ok: false, err: 'Kein Gebäude' };
+        const ahead = GROUPS[s.group].some(i => i !== idx && (lot(st, i)?.houses || 0) > p.houses);
+        if (ahead) return { ok: false, err: 'Gleichmäßig verkaufen — zuerst vom Grundstück mit den meisten Gebäuden' };
         p.houses--;
-        st.money[pid] += Math.floor(s.house / 2);
-        log(st, name(st, pid) + ' verkauft ein Gebäude auf ' + s.name + ' für ' + Math.floor(s.house / 2) + ' €');
+        const gain = Math.floor(s.house / 2);
+        st.money[pid] += gain;
+        log(st, name(st, pid) + ' verkauft ein Gebäude auf ' + s.name + ' für ' + gain + ' €');
+        pushFx(st, { k: 'pay', from: 'bank', to: pid, v: gain });
         settle(st, pid);
         return { ok: true };
       }
       case 'mortgage': {
         if (!ownProp(st, pid, a.space)) return { ok: false, err: 'Nicht dein Grundstück' };
-        const idx = a.space, s = S[idx], p = st.props[idx];
+        const idx = a.space, s = S[idx], p = lot(st, idx);
         if (p.mortgaged) return { ok: false, err: 'Schon belastet' };
-        if (s.group && GROUPS[s.group].some(i => st.props[i] && st.props[i].houses > 0)) return { ok: false, err: 'Erst Gebäude der Gruppe verkaufen' };
+        if (s.group && GROUPS[s.group].some(i => (lot(st, i)?.houses || 0) > 0)) return { ok: false, err: 'Erst alle Gebäude dieser Farbe verkaufen' };
         p.mortgaged = true;
         const v = Math.floor(s.price / 2);
         st.money[pid] += v;
         log(st, name(st, pid) + ' belastet ' + s.name + ' für ' + v + ' €');
+        pushFx(st, { k: 'pay', from: 'bank', to: pid, v });
         settle(st, pid);
         return { ok: true };
       }
@@ -420,8 +559,9 @@ const Mono = (() => {
         return { ok: true };
       }
       case 'bankrupt': {
-        if ((st.mustRaise[pid] === undefined) && st.money[pid] >= 0) return { ok: false, err: 'Nicht bankrott' };
-        declareBankrupt(st, pid, st.mustRaise[pid] === 'bank' ? null : st.mustRaise[pid]);
+        if (st.mustRaise[pid] === undefined && (st.money[pid] || 0) >= 0) return { ok: false, err: 'Nicht bankrott' };
+        const creditor = st.mustRaise[pid] === 'bank' || st.mustRaise[pid] === undefined ? null : st.mustRaise[pid];
+        declareBankrupt(st, pid, creditor);
         if (st.status === 'playing' && pid === me) nextTurn(st);
         return { ok: true };
       }
@@ -441,8 +581,27 @@ const Mono = (() => {
     return { ok: false, err: 'Unbekannte Aktion' };
   }
 
-  function settle(st, pid) { if (st.mustRaise[pid] !== undefined && st.money[pid] >= 0) delete st.mustRaise[pid]; }
-  function ownProp(st, pid, idx) { return st.props[idx] && st.props[idx].owner === pid; }
+  function settle(st, pid) {
+    if (st.mustRaise[pid] === undefined || (st.money[pid] || 0) < 0) return;
+    delete st.mustRaise[pid];
+    const rest = st.oweQueue && st.oweQueue[pid];
+    if (rest && rest.length) {
+      delete st.oweQueue[pid];
+      if (!Object.keys(st.oweQueue).length) delete st.oweQueue;
+      payList(st, pid, rest);
+      if (st.mustRaise[pid] !== undefined) return;
+    }
+    if (st.afterDebt && st.order[st.turn] === pid) {
+      const ad = st.afterDebt;
+      delete st.afterDebt;
+      if (ad.leaveJail) delete st.jailed[pid];
+      if (ad.steps) movePlayer(st, pid, ad.steps);
+      return;
+    }
+    if (st.order[st.turn] === pid && st.pending && st.pending.kind === 'buy') st.phase = 'buy';
+    else if (st.order[st.turn] === pid && (st.phase === 'manage' || st.phase === 'jailend') && canRollAgain(st, pid)) st.phase = 'roll';
+  }
+  function ownProp(st, pid, idx) { return lot(st, idx)?.owner === pid; }
   function rollDice(st, pid) {
     st.dice = roll();
     st.rollSeq = (st.rollSeq || 0) + 1;
@@ -545,11 +704,14 @@ const Mono = (() => {
     st.phase = 'roll'; st.winner = null; st.mustRaise = {}; st.rentBoost = null;
     st.lastCard = null; st.lastCardType = null; st.cardSeq = 0;
     st.fx = {}; st.fxSeq = 0;
+    delete st.oweQueue;
+    delete st.afterDebt;
     st.log = ['Spiel gestartet — viel Glück!'];
+    normalizeProps(st);
     return st;
   }
 
-  return { S, GROUPS, GROUP_CSS, deal, applyAction, canRollAgain, ownsGroup, rentFor, totalAssets };
+  return { S, GROUPS, GROUP_CSS, deal, applyAction, canRollAgain, ownsGroup, rentFor, totalAssets, normalizeState };
 })();
 
 if (typeof module !== 'undefined') module.exports = Mono;
