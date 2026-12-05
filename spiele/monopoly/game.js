@@ -378,7 +378,9 @@ function showDeed(i) {
   const s = E.S[i];
   const p = cur && cur.props && cur.props[i];
   const col = s.group ? E.GROUP_CSS[s.group] : (s.t === 'bahn' ? '#333' : '#4a90c2');
-  $('deed-card').querySelector('.deed-head').style.background = col;
+  const head = $('deed-card').querySelector('.deed-head');
+  head.style.background = col;
+  head.style.color = (s.group === 'hellblau' || s.group === 'gelb') ? '#211c15' : '#fff';
   $('deed-card').querySelector('.deed-name').textContent = s.name;
   $('deed-card').querySelector('.deed-sub').textContent = s.t === 'bahn' ? 'BAHNHOF' : s.t === 'werk' ? 'VERSORGUNGSWERK' : 'BESITZRECHTKARTE';
   $('deed-card').style.setProperty('--rx', '0deg');
@@ -463,6 +465,10 @@ function renderGame() {
   $('table-mode').textContent = local ? 'An einem Gerät' : 'Raum ' + roomCode;
   renderTurn();
   renderPlayers(active);
+  if (!localStorage.getItem('mono-3d-hint')) {
+    localStorage.setItem('mono-3d-hint', '1');
+    setTimeout(() => toast('Tipp: Ziehe in der Brettmitte, um die 3D-Kamera leicht zu drehen. Doppeltippen setzt sie zurück.', 5200), 900);
+  }
 
   const log = cur.log || [];
   const latest = log.slice(-20).reverse().map(message => '<li>' + esc(message) + '</li>').join('');
