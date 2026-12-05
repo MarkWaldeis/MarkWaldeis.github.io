@@ -35,6 +35,7 @@ let pendingCardTimer = null;
 let dismissedTradeKey = null;
 let debtDismissed = '';
 let debtDialogPid = null;
+let shownPurchaseCard = '';
 const visuals = MonoBoard.create(E, TOKENS, TOKEN_COLORS, onSpaceClick);
 
 // Debug-Hook nur lokal (Tests): __mono.st()/act()/render()/setRandom()
@@ -326,13 +327,64 @@ function onSpaceClick(i) {
   toast(spaceDesc(i), 3500);
 }
 
+function prepareCardTilt(card) {
+  if (!card || card.dataset.tiltReady) return;
+  card.dataset.tiltReady = '1';
+  const reset = () => {
+    card.style.setProperty('--rx', '0deg');
+    card.style.setProperty('--ry', '0deg');
+    card.style.setProperty('--tx', '0px');
+    card.style.setProperty('--ty', '0px');
+    card.style.setProperty('--shine', '0');
+  };
+  let drag = null;
+  card.addEventListener('pointerdown', event => {
+    drag = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    card.setPointerCapture?.(event.pointerId);
+  });
+  card.addEventListener('pointermove', event => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const r = card.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (event.clientX - r.left) / r.width));
+    const y = Math.min(1, Math.max(0, (event.clientY - r.top) / r.height));
+    let tiltX = (0.5 - y) * 13, tiltY = (x - 0.5) * 17;
+    if (drag && drag.id === event.pointerId) {
+      const dx = Math.max(-22, Math.min(22, event.clientX - drag.x));
+      const dy = Math.max(-14, Math.min(14, event.clientY - drag.y));
+      card.style.setProperty('--tx', dx.toFixed(1) + 'px');
+      card.style.setProperty('--ty', dy.toFixed(1) + 'px');
+      tiltX += dy * -0.28;
+      tiltY += dx * 0.42;
+    }
+    card.style.setProperty('--rx', tiltX.toFixed(2) + 'deg');
+    card.style.setProperty('--ry', tiltY.toFixed(2) + 'deg');
+    card.style.setProperty('--shine', String(Math.abs(x - 0.5) + Math.abs(y - 0.5)));
+  });
+  const release = event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    drag = null;
+    reset();
+  };
+  card.addEventListener('pointerup', release);
+  window.addEventListener('pointerup', release);
+  card.addEventListener('pointerleave', event => { if (!drag) reset(); });
+  card.addEventListener('pointercancel', release);
+  window.addEventListener('pointercancel', release);
+}
+prepareCardTilt(document.getElementById('deed-card'));
+prepareCardTilt(document.getElementById('drawn-card'));
+
 function showDeed(i) {
   const s = E.S[i];
   const p = cur && cur.props && cur.props[i];
   const col = s.group ? E.GROUP_CSS[s.group] : (s.t === 'bahn' ? '#333' : '#4a90c2');
   $('deed-card').querySelector('.deed-head').style.background = col;
   $('deed-card').querySelector('.deed-name').textContent = s.name;
+  $('deed-card').querySelector('.deed-sub').textContent = s.t === 'bahn' ? 'BAHNHOF' : s.t === 'werk' ? 'VERSORGUNGSWERK' : 'BESITZRECHTKARTE';
+  $('deed-card').style.setProperty('--rx', '0deg');
+  $('deed-card').style.setProperty('--ry', '0deg');
   let body = '';
+  if (s.t !== 'prop') body += `<div class="deed-icon" aria-hidden="true">${s.t === 'bahn' ? '🚂' : (i === 12 ? '💡' : '🚰')}</div>`;
   if (s.t === 'prop') {
     body += `<div class="deed-row center"><b>MIETE ${s.rent[0]} €</b></div>`;
     body += ['1 Haus', '2 Häuser', '3 Häuser', '4 Häuser'].map((l, k) =>
@@ -627,7 +679,7 @@ function renderPlayers(active) {
     return `<div class="${classes.join(' ')}" data-pid="${pid}">
       <span class="ptoken" style="--piece-color:${TOKEN_COLORS[tokenIdx(pid, index)]}">${TOKENS[tokenIdx(pid, index)]}</span>
       <span class="pl-name">${esc(player.name)}${!local && pid === myPid ? ' (du)' : ''}${tags}</span>
-      <span class="pl-money${balance < 0 ? ' negative' : ''}">${fmt(balance)}</span>
+      <span class="pl-money${balance < 0 ? ' negative' : ''}"><span class="money-stack" aria-hidden="true"></span>${fmt(balance)}</span>
       <span class="pl-props">${owned} Grundstücke</span>
     </div>`;
   }).join('');
@@ -769,15 +821,17 @@ function anchorOf(pid) {
 function flyEl(cls, from, to, delay = 0) {
   const el = document.createElement('span');
   el.className = 'fx ' + cls;
+  if (cls === 'bill') el.classList.add('bc' + (fxLayerEl().querySelectorAll('.fx.bill').length % 7));
+  const spin = cls === 'bill' ? (Math.random() * 44 - 22).toFixed(1) : '0';
   el.style.left = from[0] + 'px';
   el.style.top = from[1] + 'px';
   fxLayerEl().append(el);
   const midY = Math.min(from[1], to[1]) - 46;
   el.animate([
-    { transform: 'translate(-50%,-50%) scale(.7)', opacity: 0 },
-    { transform: `translate(${from[0] === to[0] ? '-50%' : '-30%'},-50%) scale(1.1)`, opacity: 1, offset: .18 },
-    { transform: `translate(${to[0] - from[0] - 18}px, ${midY - from[1]}px) translate(-50%,-50%) scale(1)`, opacity: 1, offset: .7 },
-    { transform: `translate(${to[0] - from[0]}px, ${to[1] - from[1]}px) translate(-50%,-50%) scale(.85)`, opacity: 0 }
+    { transform: `translate(-50%,-50%) rotate(${spin}deg) scale(.7)`, opacity: 0 },
+    { transform: `translate(${from[0] === to[0] ? '-50%' : '-30%'},-50%) rotate(${spin}deg) scale(1.1)`, opacity: 1, offset: .18 },
+    { transform: `translate(${to[0] - from[0] - 18}px, ${midY - from[1]}px) translate(-50%,-50%) rotate(${spin}deg) scale(1)`, opacity: 1, offset: .7 },
+    { transform: `translate(${to[0] - from[0]}px, ${to[1] - from[1]}px) translate(-50%,-50%) rotate(${spin}deg) scale(.85)`, opacity: 0 }
   ], { duration: 950, delay, easing: 'cubic-bezier(.3,.6,.4,1)', fill: 'backwards' }).onfinish = () => el.remove();
 }
 function bumpMoney(pid, gain) {
@@ -815,6 +869,7 @@ function playFx(fx) {
       setTimeout(() => space.classList.remove('just-bought'), 700);
     }
     flyEl('deed', anchorOf('bank'), anchorOf(fx.pid));
+    if (fx.pid === myPid && Number.isInteger(fx.space)) setTimeout(() => showDeed(fx.space), 520);
   } else if (fx.k === 'out') {
     const at = anchorOf(fx.pid);
     const el = document.createElement('span');

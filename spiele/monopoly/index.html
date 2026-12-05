@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Instrument+Serif&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎩</text></svg>">
 </head>
 <body>
@@ -79,6 +79,9 @@
             <div class="die" id="die2"></div>
           </div>
           <p id="dice-result" aria-hidden="true"></p>
+          <div class="bank-tray" aria-hidden="true">
+            <span class="bank-note n1">1</span><span class="bank-note n5">5</span><span class="bank-note n10">10</span><span class="bank-note n20">20</span><span class="bank-note n50">50</span><span class="bank-note n100">100</span><span class="bank-note n500">500</span>
+          </div>
         </div>
       </div>
     </div>
@@ -271,7 +274,7 @@
 
 <script src="firebase-config.js"></script>
 <script src="mono-engine.js?v=4"></script>
-<script src="board.js?v=3"></script>
-<script src="game.js?v=4"></script>
+<script src="board.js?v=4"></script>
+<script src="game.js?v=5"></script>
 </body>
 </html>

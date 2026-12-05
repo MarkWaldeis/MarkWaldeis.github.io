@@ -43,7 +43,7 @@ const MonoBoard = (() => {
 
   const rotate = (x, y) => `rotateX(${x}deg) rotateY(${y}deg)`;
   const translate = (x, y, lift = 0, scale = 1) =>
-    `translate3d(${x}px, ${y - lift}px, 0) translate(-50%, -86%) scale(${scale})`;
+    `translate3d(${x}px, ${y - lift}px, 0) translate(-50%, -86%) translateZ(9px) scale(${scale})`;
   const STEP_MS = 76;         // Dauer pro Feld beim Laufen
   const CARD_PAUSE = 1600;    // Karte kurz zeigen, dann weiterlaufen
   // Richtungszeilen im Sprite: 0=Süden,1=Westen,2=Norden,3=Osten
@@ -51,6 +51,7 @@ const MonoBoard = (() => {
 
   function create(engine, icons, colors, onSelect) {
     const board = document.getElementById('board');
+    const boardCenter = document.getElementById('board-center');
     const diceRow = document.getElementById('dice-row');
     const result = document.getElementById('dice-result');
     const pieceLayer = document.createElement('div');
@@ -84,6 +85,29 @@ const MonoBoard = (() => {
       return { shell, cube: shell.firstElementChild, value: 1 };
     });
     const pieces = new Map();
+    let cameraDrag = null;
+    boardCenter?.addEventListener('pointerdown', event => {
+      cameraDrag = { x: event.clientX, y: event.clientY, id: event.pointerId,
+        pan: parseFloat(getComputedStyle(board).getPropertyValue('--pan')) || 0,
+        tilt: parseFloat(getComputedStyle(board).getPropertyValue('--tilt-delta')) || 0 };
+      boardCenter.setPointerCapture?.(event.pointerId);
+    });
+    boardCenter?.addEventListener('pointermove', event => {
+      if (!cameraDrag || cameraDrag.id !== event.pointerId) return;
+      const pan = Math.max(-8, Math.min(8, cameraDrag.pan + (event.clientX - cameraDrag.x) * .065));
+      const tilt = Math.max(-6, Math.min(6, cameraDrag.tilt + (cameraDrag.y - event.clientY) * .045));
+      board.style.setProperty('--pan', pan.toFixed(2) + 'deg');
+      board.style.setProperty('--tilt-delta', tilt.toFixed(2) + 'deg');
+    });
+    const releaseCamera = event => {
+      if (cameraDrag?.id === event.pointerId) cameraDrag = null;
+    };
+    boardCenter?.addEventListener('pointerup', releaseCamera);
+    boardCenter?.addEventListener('pointercancel', releaseCamera);
+    boardCenter?.addEventListener('dblclick', () => {
+      board.style.setProperty('--pan', '0deg');
+      board.style.setProperty('--tilt-delta', '0deg');
+    });
     let previousRoll = null;
     let current = null;
     let highlighted = null;
