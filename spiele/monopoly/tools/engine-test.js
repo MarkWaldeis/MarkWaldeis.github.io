@@ -189,6 +189,7 @@ test('Dritter Gefängnisversuch mit leerem Konto: Hypothek, dann wird gezogen', 
   const a = 'p0';
   st.props[5] = { owner: a, houses: 0, mortgaged: false };
   st.props[39] = { owner: 'p1', houses: 0, mortgaged: false };
+  st.community.unshift({ text: 'Keine Auswirkung', fx: { k: 'noop' } });
   st.jailed[a] = 2;
   st.pos[a] = 10;
   st.phase = 'jail';
@@ -386,6 +387,18 @@ test('Kauf bleibt möglich, nachdem per Hypothek Geld aufgetrieben wurde', () =>
   act(st, a, { t: 'buy' });
   assert.strictEqual(st.props[1].owner, a);
   assert.strictEqual(st.pending, null);
+});
+
+test('Auktionszuschlag erzeugt Kauf-FX für die automatische Besitzrechtskarte', () => {
+  const st = fresh(['Anna', 'Ben']);
+  st.phase = 'buy';
+  st.pending = { kind: 'buy', space: 1 };
+  act(st, 'p0', { t: 'auction' });
+  act(st, 'p0', { t: 'pass' });
+  act(st, 'p1', { t: 'bid', amount: 10 });
+  assert.strictEqual(st.props[1].owner, 'p1');
+  assert.strictEqual(st.money['p1'], 1490);
+  assert.deepStrictEqual(st.fx['f' + st.fxSeq], { k: 'buy', pid: 'p1', space: 1, v: 10 });
 });
 
 if (!process.exitCode) console.log('\n' + passed + ' tests passed');

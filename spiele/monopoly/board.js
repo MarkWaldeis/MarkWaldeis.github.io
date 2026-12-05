@@ -20,24 +20,24 @@ const MonoBoard = (() => {
   // Weiche Trennstellen, damit lange Namen an Wortfugen umbrechen und nicht Zeichen für Zeichen.
   function fitLabel(name) {
     const known = {
-      'Gemeinschaftsfeld': 'Gemein\u00ADschafts\u00ADfeld',
-      'Einkommenssteuer': 'Einkommens\u00ADsteuer',
-      'Zusatzsteuer': 'Zusatz\u00ADsteuer',
-      'Chausseestraße': 'Chaussee\u00ADstraße',
-      'Bahnhofstraße': 'Bahnhof\u00ADstraße',
-      'Schlossallee': 'Schloss\u00ADallee',
-      'Elektrizitätswerk': 'Elektrizi\u00ADtäts\u00ADwerk',
-      'Opernplatz': 'Opern\u00ADplatz',
-      'Südbahnhof': 'Süd\u00ADbahnhof',
-      'Westbahnhof': 'West\u00ADbahnhof',
-      'Nordbahnhof': 'Nord\u00ADbahnhof',
-      'Hauptbahnhof': 'Haupt\u00ADbahnhof'
+      'Gemeinschaftsfeld': 'Gemein-\nschafts-\nfeld',
+      'Einkommenssteuer': 'Einkommens-\nsteuer',
+      'Zusatzsteuer': 'Zusatz-\nsteuer',
+      'Chausseestraße': 'Chaussee-\nstraße',
+      'Bahnhofstraße': 'Bahnhof-\nstraße',
+      'Schlossallee': 'Schloss-\nallee',
+      'Elektrizitätswerk': 'Elektrizi-\ntäts-\nwerk',
+      'Opernplatz': 'Opern-\nplatz',
+      'Südbahnhof': 'Süd-\nbahnhof',
+      'Westbahnhof': 'West-\nbahnhof',
+      'Nordbahnhof': 'Nord-\nbahnhof',
+      'Hauptbahnhof': 'Haupt-\nbahnhof'
     };
     let text = known[name] || name;
     if (text === name && text.length > 11) {
-      text = text.replace(/straße/g, '\u00ADstraße').replace(/Straße/g, '\u00ADStraße');
+      text = text.replace(/straße/g, '-\nstraße').replace(/Straße/g, '-\nStraße');
     }
-    const longest = Math.max(...text.split(/[\u00AD\s]+/).filter(Boolean).map(part => part.length), 1);
+    const longest = Math.max(...text.split(/\s+/).filter(Boolean).map(part => part.length), 1);
     return { text, longest };
   }
 

@@ -660,6 +660,7 @@ const Mono = (() => {
         pay(st, win, null, au.high);
         st.props[au.space] = { owner: win, houses: 0, mortgaged: false };
         log(st, name(st, win) + ' ersteigert ' + S[au.space].name + ' für ' + au.high + ' €');
+        pushFx(st, { k: 'buy', pid: win, space: au.space, v: au.high });
       } else {
         log(st, 'Niemand bietet — ' + S[au.space].name + ' bleibt der Bank');
       }

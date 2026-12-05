@@ -593,7 +593,7 @@ function renderTurn() {
   paintDebt(raising ? myPid : null);
   const field = $('current-space');
   field.dataset.space = position;
-  field.textContent = E.S[position]?.name || '';
+  field.textContent = position === 10 && cur.jailed[active] !== undefined ? 'Gefängnis' : (E.S[position]?.name || '');
   field.classList.toggle('hidden', !E.S[position]);
   buttons.forEach(id => $(id).disabled = busy || (id === 'btn-buy' && purchase && funds < purchase.price));
   document.querySelectorAll('#debt-props button, #manage-list button, #btn-debt-trade, #btn-debt-bankrupt, #btn-debt-yes').forEach(button => {
@@ -880,7 +880,7 @@ function playFx(fx) {
       setTimeout(() => space.classList.remove('just-bought'), 700);
     }
     flyEl('deed', anchorOf('bank'), anchorOf(fx.pid));
-    if (fx.pid === myPid && Number.isInteger(fx.space)) setTimeout(() => showDeed(fx.space), 520);
+    if ((local || fx.pid === myPid) && Number.isInteger(fx.space)) setTimeout(() => showDeed(fx.space), 520);
   } else if (fx.k === 'out') {
     const at = anchorOf(fx.pid);
     const el = document.createElement('span');
