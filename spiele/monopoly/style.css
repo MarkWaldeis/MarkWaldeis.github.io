@@ -782,3 +782,15 @@ body::before {
 @media (max-width: 700px) {
   #board { --tilt: 18deg; }
 }
+#fx-layer { perspective: 760px; transform-style: preserve-3d; }
+@media (min-width: 650px) and (max-width: 1019px) {
+  #game-wrap { width: min(100%, 760px); }
+}
+#modal-card { width: min(calc(100% - 26px), 332px); }
+.drawn-card { min-height: min(61svh, 475px); padding: clamp(18px, 6vw, 27px); }
+.drawn-card .btn { margin-top: 18px; }
+.drawn-card { display: flex; flex-direction: column; justify-content: flex-start; }
+.drawn-card .dc-type { margin-top: 25%; }
+.drawn-card .btn { margin-top: auto; }
+.drawn-card { min-height: min(54svh, 430px); }
+.dc-type { font-family: "DM Sans", system-ui, sans-serif; font-weight: 800; font-size: clamp(1.3rem, 5vw, 1.65rem); letter-spacing: .08em; }

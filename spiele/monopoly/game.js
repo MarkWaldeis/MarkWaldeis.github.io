@@ -49,8 +49,8 @@ if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
   };
 }
 
-function toast(msg, ms = 3000) {
-  const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+function toast(msg, ms = 3000, forceGlobal = false) {
+  const dialog = forceGlobal ? null : [...document.querySelectorAll('dialog[open]')].at(-1);
   let t = $('toast');
   if (dialog) {
     t = dialog.querySelector('.dialog-feedback');
@@ -339,6 +339,7 @@ function prepareCardTilt(card) {
   };
   let drag = null;
   card.addEventListener('pointerdown', event => {
+    if (event.target.closest('button, a, input, select, textarea, label')) return;
     drag = { x: event.clientX, y: event.clientY, id: event.pointerId };
     card.setPointerCapture?.(event.pointerId);
   });
@@ -388,17 +389,19 @@ function showDeed(i) {
   let body = '';
   if (s.t !== 'prop') body += `<div class="deed-icon" aria-hidden="true">${s.t === 'bahn' ? '🚂' : (i === 12 ? '💡' : '🚰')}</div>`;
   if (s.t === 'prop') {
-    body += `<div class="deed-row center"><b>MIETE ${s.rent[0]} €</b></div>`;
-    body += ['1 Haus', '2 Häuser', '3 Häuser', '4 Häuser'].map((l, k) =>
-      `<div class="deed-row"><span>Mit ${l}</span><span>${s.rent[k + 1]} €</span></div>`).join('');
-    body += `<div class="deed-row"><span>Mit HOTEL</span><span>${s.rent[5]} €</span></div>`;
-    body += `<div class="deed-row muted">Häuser kosten je ${s.house} €</div>`;
+    body += `<div class="deed-row"><span>Miete</span><b>${s.rent[0]} €</b></div>`;
+    body += `<div class="deed-row"><span>Miete bei ganzer Farbgruppe</span><b>${s.rent[0] * 2} €</b></div>`;
+    body += ['1 Haus', '2 Häusern', '3 Häusern', '4 Häusern'].map((l, k) =>
+      `<div class="deed-row"><span>Miete mit ${l}</span><span>${s.rent[k + 1]} €</span></div>`).join('');
+    body += `<div class="deed-row"><span>Miete mit Hotel</span><span>${s.rent[5]} €</span></div>`;
+    body += `<div class="deed-row muted">1 Haus kostet ${s.house} €</div>`;
+    body += `<div class="deed-row muted">1 Hotel kostet ${s.house} € (plus 4 Häuser)</div>`;
   } else if (s.t === 'bahn') {
     body += '<div class="deed-row center"><b>MIETE</b></div>';
-    body += [['1 Bahnhof', 25], ['2 Bahnhöfe', 50], ['3 Bahnhöfe', 100], ['4 Bahnhöfe', 200]]
+    body += [['Besitz eines Bahnhofs', 25], ['Besitz von 2 Bahnhöfen', 50], ['Besitz von 3 Bahnhöfen', 100], ['Besitz von 4 Bahnhöfen', 200]]
       .map(([l, v]) => `<div class="deed-row"><span>${l}</span><span>${v} €</span></div>`).join('');
   } else {
-    body += `<div class="deed-row muted">Hat ein Spieler beide Versorgungswerke, zahlt der Mieter das 10-fache der gewürfelten Augenzahl; besitzt er nur eins, das 4-fache.</div>`;
+    body += `<div class="deed-row muted">Wenn man ein Versorgungswerk besitzt, ist die Miete 4-mal so hoch wie die Augen auf den zwei Würfeln. Wenn man beide Versorgungswerke besitzt, ist die Miete 10-mal so hoch.</div>`;
   }
   body += `<div class="deed-row muted">Hypothekswert ${Math.floor(s.price / 2)} €</div>`;
   if (p && p.owner) body += `<div class="deed-row"><span>Besitzer</span><b>${esc((cur.players[p.owner] || {}).name)}${p.mortgaged ? ' (Hypothek)' : ''}</b></div>`;
@@ -467,7 +470,7 @@ function renderGame() {
   renderPlayers(active);
   if (!localStorage.getItem('mono-3d-hint')) {
     localStorage.setItem('mono-3d-hint', '1');
-    setTimeout(() => toast('Tipp: Ziehe in der Brettmitte, um die 3D-Kamera leicht zu drehen. Doppeltippen setzt sie zurück.', 5200), 900);
+    setTimeout(() => toast('Tipp: Ziehe in der Brettmitte, um die 3D-Kamera leicht zu drehen. Doppeltippen setzt sie zurück.', 5200, true), 900);
   }
 
   const log = cur.log || [];
@@ -829,15 +832,17 @@ function flyEl(cls, from, to, delay = 0) {
   el.className = 'fx ' + cls;
   if (cls === 'bill') el.classList.add('bc' + (fxLayerEl().querySelectorAll('.fx.bill').length % 7));
   const spin = cls === 'bill' ? (Math.random() * 44 - 22).toFixed(1) : '0';
+  const flipX = cls === 'bill' ? (34 + Math.random() * 38).toFixed(1) : '0';
+  const flipY = cls === 'bill' ? (Math.random() * 46 - 23).toFixed(1) : '0';
   el.style.left = from[0] + 'px';
   el.style.top = from[1] + 'px';
   fxLayerEl().append(el);
   const midY = Math.min(from[1], to[1]) - 46;
   el.animate([
-    { transform: `translate(-50%,-50%) rotate(${spin}deg) scale(.7)`, opacity: 0 },
-    { transform: `translate(${from[0] === to[0] ? '-50%' : '-30%'},-50%) rotate(${spin}deg) scale(1.1)`, opacity: 1, offset: .18 },
-    { transform: `translate(${to[0] - from[0] - 18}px, ${midY - from[1]}px) translate(-50%,-50%) rotate(${spin}deg) scale(1)`, opacity: 1, offset: .7 },
-    { transform: `translate(${to[0] - from[0]}px, ${to[1] - from[1]}px) translate(-50%,-50%) rotate(${spin}deg) scale(.85)`, opacity: 0 }
+    { transform: `translate(-50%,-50%) rotate(${spin}deg) rotateX(8deg) rotateY(0deg) scale(.7)`, opacity: 0 },
+    { transform: `translate(${from[0] === to[0] ? '-50%' : '-30%'},-50%) rotate(${spin}deg) rotateX(${flipX}deg) rotateY(${flipY}deg) scale(1.1)`, opacity: 1, offset: .18 },
+    { transform: `translate(${to[0] - from[0] - 18}px, ${midY - from[1]}px) translate(-50%,-50%) rotate(${spin}deg) rotateX(${flipX}deg) rotateY(${flipY}deg) scale(1)`, opacity: 1, offset: .7 },
+    { transform: `translate(${to[0] - from[0]}px, ${to[1] - from[1]}px) translate(-50%,-50%) rotate(${spin}deg) rotateX(14deg) rotateY(0deg) scale(.85)`, opacity: 0 }
   ], { duration: 950, delay, easing: 'cubic-bezier(.3,.6,.4,1)', fill: 'backwards' }).onfinish = () => el.remove();
 }
 function bumpMoney(pid, gain) {
