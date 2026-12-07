@@ -1,16 +1,17 @@
 {
   "projects": [
     {
-      "id": "tiger",
-      "title": "Tiger — Ein Dschungel erwacht",
-      "kind": "Website",
+      "id": "monopoly",
+      "title": "Monopoly — Multiplayer",
+      "kind": "Spiel",
       "featured": true,
+      "spotlight": true,
       "tags": [
-        "3D",
-        "Scroll"
+        "Brettspiel",
+        "Multiplayer"
       ],
-      "blurb": "Eine Dschungel-Seite. Der Tiger folgt dem Scrollen und reagiert auf Klicks.",
-      "href": "spiele/tiger/index.html"
+      "blurb": "Kaufe Straßen, baue Häuser und handle mit Freunden. Online oder gemeinsam an einem Gerät.",
+      "href": "spiele/monopoly/index.html"
     },
     {
       "id": "uno",
@@ -24,19 +25,6 @@
       ],
       "blurb": "Uno online gegen Freunde: Raum-Code teilen und losspielen. Läuft über Firebase, lokal geht es auch ohne.",
       "href": "spiele/uno/index.html"
-    },
-    {
-      "id": "monopoly",
-      "title": "Monopoly — Multiplayer",
-      "kind": "Spiel",
-      "featured": true,
-      "spotlight": true,
-      "tags": [
-        "Brettspiel",
-        "Multiplayer"
-      ],
-      "blurb": "Kaufe Straßen, baue Häuser und handle mit Freunden. Online oder gemeinsam an einem Gerät.",
-      "href": "spiele/monopoly/index.html"
     },
     {
       "id": "schafkopf",
@@ -56,6 +44,7 @@
       "id": "tennis",
       "title": "Muse Tennis",
       "kind": "Spiel",
+      "featured": true,
       "tags": [
         "3D",
         "Sport",
@@ -63,110 +52,6 @@
       ],
       "blurb": "Spiele auf fünf 3D-Plätzen gegen die KI oder starte ein Online-Duell per Raumcode.",
       "href": "https://markwaldeis.github.io/muse-tennis/"
-    },
-    {
-      "id": "sea-serpent",
-      "title": "Sea Serpent",
-      "kind": "Szene",
-      "tags": [
-        "3D",
-        "Meer"
-      ],
-      "blurb": "Galeone im Sonnenuntergang, mit Wasser, Himmel und freier Kamera.",
-      "href": "spiele/sea-serpent/index.html"
-    },
-    {
-      "id": "piraten-boot",
-      "title": "Piratenboot",
-      "kind": "Szene",
-      "tags": [
-        "3D",
-        "Meer"
-      ],
-      "blurb": "Ein Piratenschiff als eigene 3D-Szene.",
-      "href": "spiele/piraten-boot/index.html"
-    },
-    {
-      "id": "steam-train",
-      "title": "Sunset Steam Train",
-      "kind": "Szene",
-      "tags": [
-        "3D"
-      ],
-      "blurb": "Dampflok im Abendlicht, zum Drehen und Ansehen.",
-      "href": "spiele/steam-train/index.html"
-    },
-    {
-      "id": "chronometer",
-      "title": "Chromatic Fluid Chronometer",
-      "kind": "Szene",
-      "tags": [
-        "3D"
-      ],
-      "blurb": "Makro-Szene einer Uhr aus Farbe und Glas.",
-      "href": "spiele/chronometer/index.html"
-    },
-    {
-      "id": "cyborg",
-      "title": "Futuristic Cyborg",
-      "kind": "Szene",
-      "tags": [
-        "3D",
-        "Figur"
-      ],
-      "blurb": "Cyborg-Figur in Three.js, mit Licht und Orbit.",
-      "href": "spiele/cyborg/index.html"
-    },
-    {
-      "id": "civ-hex",
-      "title": "Civ-Hex, nur Gelände",
-      "kind": "Szene",
-      "tags": [
-        "3D",
-        "Karte"
-      ],
-      "blurb": "Frühe Hexkarte, nur natürliches Gelände, ohne Spielregeln.",
-      "href": "spiele/civ-hex/index.html"
-    },
-    {
-      "id": "neon-fluid",
-      "title": "Neon Fluid",
-      "kind": "Szene",
-      "tags": [
-        "WebGL"
-      ],
-      "blurb": "Leuchtende Flüssigkeit auf schwarzem Grund.",
-      "href": "spiele/neon-fluid/index.html"
-    },
-    {
-      "id": "gravity-fluid",
-      "title": "Gravity Neon Fluid",
-      "kind": "Szene",
-      "tags": [
-        "WebGL"
-      ],
-      "blurb": "Dieselbe Fluid-Szene, mit Schwerkraft zum Ausprobieren.",
-      "href": "spiele/gravity-fluid/index.html"
-    },
-    {
-      "id": "kala",
-      "title": "Ökologischer Fußabdruck Kala",
-      "kind": "Website",
-      "tags": [
-        "Rechner"
-      ],
-      "blurb": "CO₂- und Nachhaltigkeitsrechner mit persönlichem Aktionsplan.",
-      "href": "https://markwaldeis.github.io/oekologischer-fussabdruck-kala/"
-    },
-    {
-      "id": "github-showcase",
-      "title": "3D-Spiele-Archiv",
-      "kind": "Website",
-      "tags": [
-        "Katalog"
-      ],
-      "blurb": "Durchsuchtes Archiv fremder Open-Source-3D-Spiele, mit Screenshots und Dossiers.",
-      "href": "spiele/github-showcase/index.html"
     }
   ]
 }

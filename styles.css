@@ -147,6 +147,7 @@ body::before {
   border-color: var(--paper);
 }
 .chip.is-on em { color: var(--stamp); }
+.chip[hidden] { display: none; }
 .chip:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible, .card:focus-visible {
   outline: 2px solid var(--brass);
   outline-offset: 3px;

@@ -62,9 +62,10 @@ function updateCounts() {
   const items = allProjects();
   document.querySelector("#count-alle").textContent = String(items.length);
   for (const name of ["Spiel", "Szene", "Website"]) {
-    document.querySelector("#count-" + name).textContent = String(
-      items.filter((project) => project.kind === name).length
-    );
+    const count = items.filter((project) => project.kind === name).length;
+    document.querySelector("#count-" + name).textContent = String(count);
+    const chip = document.querySelector('.chip[data-kind="' + name + '"]');
+    if (chip) chip.hidden = count === 0;
   }
 }
 
