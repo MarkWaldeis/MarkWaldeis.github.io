@@ -411,8 +411,9 @@ const Mono = (() => {
     normalizeState(st);
     if (st.status !== 'playing') return { ok: false, err: 'Spiel läuft nicht' };
     const me = st.order[st.turn];
-    if (st.out[pid]) return { ok: false, err: 'Ausgeschieden' };
+    if (!st.order.includes(pid) || st.out[pid]) return { ok: false, err: 'Ausgeschieden' };
 
+    expireTrade(st);
     // Auktion: jeder darf mitbieten
     if (st.auction) return auctionAction(st, pid, a);
     // Handelsangebot: nur Empfänger antwortet
@@ -552,9 +553,11 @@ const Mono = (() => {
         return { ok: true };
       }
       case 'trade': {
-        if (!st.order.includes(a.to) || st.out[a.to]) return { ok: false, err: 'Ungültiger Partner' };
-        if (!validTrade(st, pid, a)) return { ok: false, err: 'Angebot ungültig' };
-        st.trade = { from: pid, to: a.to, give: a.give || [], take: a.take || [], giveMoney: a.giveMoney || 0, takeMoney: a.takeMoney || 0, giveCard: !!a.giveCard, takeCard: !!a.takeCard };
+        const tr = tradeTerms({ ...a, from: pid });
+        if (!tradePlayer(st, tr.to) || pid === tr.to) return { ok: false, err: 'Dieser Handelspartner ist nicht verfügbar.' };
+        if (!validTrade(st, tr)) return { ok: false, err: 'Angebot ungültig. Prüfe Geld, Grundstücke und Karten.' };
+        st.tradeSeq = (st.tradeSeq || 0) + 1;
+        st.trade = { ...tr, id: (st.round || 0) + ':' + st.tradeSeq };
         log(st, name(st, pid) + ' macht ' + name(st, a.to) + ' ein Angebot');
         return { ok: true };
       }
@@ -622,19 +625,38 @@ const Mono = (() => {
     log(st, name(st, pid) + ' rückt auf ' + S[st.pos[pid]].name);
     resolveSpace(st, pid);
   }
-  function validTrade(st, pid, a) {
-    const give = a.give || [], take = a.take || [];
-    const given = a.giveMoney || 0, taken = a.takeMoney || 0;
-    if (![given, taken].every(x => Number.isSafeInteger(x) && x >= 0)) return false;
-    if (pid === a.to || (!give.length && !take.length && !given && !taken && !a.giveCard && !a.takeCard)) return false;
-    if (!give.every(i => ownProp(st, pid, i) && !st.props[i].houses)) return false;
-    if (!take.every(i => ownProp(st, a.to, i) && !st.props[i].houses)) return false;
-    if ((a.giveMoney || 0) > Math.max(0, st.money[pid] || 0) || (a.takeMoney || 0) > Math.max(0, st.money[a.to] || 0)) return false;
-    if (a.giveCard && !(st.jailCards[pid] > 0)) return false;
-    if (a.takeCard && !(st.jailCards[a.to] > 0)) return false;
-    // auf bebauten Grundstücken nicht handelbar
-    if (give.concat(take).some(i => st.props[i].houses > 0)) return false;
+  function tradePlayer(st, pid) {
+    return typeof pid === 'string' && Array.isArray(st.order) && st.order.includes(pid) && !st.out?.[pid] &&
+      st.players?.[pid] && st.players[pid].connected !== false;
+  }
+  function expireTrade(st) {
+    const tr = st.trade;
+    if (!tr || (st.status === 'playing' && !st.auction && tr.from !== tr.to &&
+        tradePlayer(st, tr.from) && tradePlayer(st, tr.to))) return false;
+    st.trade = null;
+    if (!Array.isArray(st.log)) st.log = [];
+    log(st, 'Handelsangebot beendet — das Angebot ist nicht mehr verfügbar.');
     return true;
+  }
+  function tradeTerms({ from, to, give = [], take = [], giveMoney = 0, takeMoney = 0, giveCard = false, takeCard = false }) {
+    return { from, to, give, take, giveMoney, takeMoney, giveCard, takeCard };
+  }
+  function canTradeProperty(st, pid, i) {
+    if (!Number.isInteger(i) || !S[i]?.price || !ownProp(st, pid, i) || st.props[i].houses > 0) return false;
+    const group = S[i].group;
+    return !group || GROUPS[group].every(j => !(lot(st, j)?.houses > 0));
+  }
+  function validTrade(st, { from, to, give, take, giveMoney, takeMoney, giveCard, takeCard }) {
+    const available = (pid, props, money, card) =>
+      Array.isArray(props) && new Set(props).size === props.length &&
+      [...props].every(i => canTradeProperty(st, pid, i)) &&
+      Number.isSafeInteger(st.money[pid]) && Number.isSafeInteger(money) &&
+      money >= 0 && money <= Math.max(0, st.money[pid]) &&
+      typeof card === 'boolean' && (!card || st.jailCards[pid] > 0);
+    return available(from, give, giveMoney, giveCard) && available(to, take, takeMoney, takeCard) &&
+      !!(give.length || take.length || giveMoney || takeMoney || giveCard || takeCard) &&
+      Number.isSafeInteger(st.money[from] - giveMoney + takeMoney) &&
+      Number.isSafeInteger(st.money[to] - takeMoney + giveMoney);
   }
   function auctionAction(st, pid, a) {
     const au = st.auction;
@@ -672,21 +694,27 @@ const Mono = (() => {
     return { ok: true };
   }
   function tradeAction(st, pid, a) {
-    const tr = st.trade;
+    if (a.t === 'trade') return { ok: false, err: 'Entscheide zuerst über das offene Handelsangebot.' };
+    if (a.tradeId !== st.trade.id) return { ok: false, err: 'Dieses Angebot ist nicht mehr aktuell.' };
+    const tr = tradeTerms(st.trade);
     if (a.t === 'cancel' && pid === tr.from) { st.trade = null; log(st, 'Angebot zurückgezogen'); return { ok: true }; }
     if (pid !== tr.to) return { ok: false, err: 'Nur ' + name(st, tr.to) + ' antwortet' };
     if (a.t === 'accept') {
-      for (const i of tr.give || []) st.props[i].owner = tr.to;
-      for (const i of tr.take || []) st.props[i].owner = tr.from;
+      st.trade = null;
+      if (!validTrade(st, tr)) {
+        const notice = 'Handelsangebot beendet — Geld, Grundstücke oder Karten sind nicht mehr verfügbar.';
+        log(st, notice);
+        return { ok: true, notice };
+      }
+      for (const i of tr.give) st.props[i].owner = tr.to;
+      for (const i of tr.take) st.props[i].owner = tr.from;
       st.money[tr.from] -= tr.giveMoney; st.money[tr.to] += tr.giveMoney;
       st.money[tr.to] -= tr.takeMoney; st.money[tr.from] += tr.takeMoney;
       if (tr.giveCard) { st.jailCards[tr.from]--; st.jailCards[tr.to] = (st.jailCards[tr.to] || 0) + 1; }
       if (tr.takeCard) { st.jailCards[tr.to]--; st.jailCards[tr.from] = (st.jailCards[tr.from] || 0) + 1; }
       log(st, 'Handel angenommen');
-      pushFx(st, { k: 'trade', from: tr.from, to: tr.to, give: tr.give, take: tr.take, giveMoney: tr.giveMoney, takeMoney: tr.takeMoney, giveCard: tr.giveCard, takeCard: tr.takeCard });
-      st.trade = null;
+      pushFx(st, { k: 'trade', ...tr });
       settle(st, tr.from); settle(st, tr.to);
-      checkBankrupt(st, tr.from, tr.to); checkBankrupt(st, tr.to, tr.from);
       return { ok: true };
     }
     if (a.t === 'decline') { st.trade = null; log(st, name(st, pid) + ' lehnt den Handel ab'); return { ok: true }; }
@@ -701,7 +729,7 @@ const Mono = (() => {
     st.turn = 0; st.doubles = 0; st.dice = null; st.rollSeq = 0; st.motion = null;
     st.round = (st.round || 0) + 1;
     st.chance = chanceDeck(); st.community = communityDeck();
-    st.pending = null; st.auction = null; st.trade = null;
+    st.pending = null; st.auction = null; st.trade = null; st.tradeSeq = 0;
     st.phase = 'roll'; st.winner = null; st.mustRaise = {}; st.rentBoost = null;
     st.lastCard = null; st.lastCardType = null; st.cardSeq = 0;
     st.fx = {}; st.fxSeq = 0;
@@ -712,7 +740,7 @@ const Mono = (() => {
     return st;
   }
 
-  return { S, GROUPS, GROUP_CSS, deal, applyAction, canRollAgain, ownsGroup, rentFor, totalAssets, normalizeState };
+  return { S, GROUPS, GROUP_CSS, deal, applyAction, canRollAgain, ownsGroup, rentFor, totalAssets, normalizeState, canTradeProperty, expireTrade };
 })();
 
 if (typeof module !== 'undefined') module.exports = Mono;

@@ -33,6 +33,7 @@ let afterRoll = 0;
 let lastFxSeq = 0;
 let pendingCardTimer = null;
 let dismissedTradeKey = null;
+let tradeDraftPid = null;
 let debtDismissed = '';
 let debtDialogPid = null;
 let shownPurchaseCard = '';
@@ -179,7 +180,15 @@ function subscribeRoom() {
       }, { applyLocally: false }).catch(() => {});
     }
     if (cur.status === 'lobby') { showScreen('screen-lobby'); renderLobby(); }
-    else { showScreen('screen-game'); renderGame(); }
+    else {
+      showScreen('screen-game');
+      if (E.expireTrade(cur) && isHost) {
+        fb.runTransaction(ref, room => {
+          if (room?.hostId === myPid && E.expireTrade(room)) return room;
+        }, { applyLocally: false }).catch(() => {});
+      }
+      renderGame();
+    }
     if (isHost && cur.actions) drainActions();
   }));
   subscriptions.push(fb.onChildAdded(fb.child(ref, 'feedback/' + myPid), snap => {
@@ -204,10 +213,13 @@ async function drainActions() {
         if (!room.players?.[action.pid]) return room;
         const state = structuredClone(room);
         const result = applyAction(state, action.pid, action);
-        if (result.ok) return state;
-        room.feedback ||= {};
-        room.feedback[action.pid] = { [key]: result.err };
-        return room;
+        const next = result.ok ? state : room;
+        const feedback = result.ok ? result.notice : result.err;
+        if (feedback) {
+          next.feedback ||= {};
+          next.feedback[action.pid] = { [key]: feedback };
+        }
+        return next;
       }, { applyLocally: false });
       if (!result.committed || cur?.actions?.[key]) break;
     }
@@ -229,6 +241,7 @@ function sendAction(a) {
     if (!result.ok) return toast(result.err);
     cur = next;
     renderGame();
+    if (result.notice) toast(result.notice);
     return;
   }
   if (!connected || !roomRef) return toast('Warte auf die Verbindung zum Spielraum.');
@@ -481,6 +494,8 @@ function renderGame() {
   }
 
   if ($('modal-manage').open) renderManage();
+  if ($('modal-trade').open && (cur.trade || cur.auction || cur.status !== 'playing' ||
+    tradeDraftPid !== myPid || (myPid !== active && cur.mustRaise[myPid] === undefined))) hide('modal-trade');
   if (isAnimating) return;
 
   if (cur.auction) renderAuction();
@@ -499,7 +514,7 @@ function renderGame() {
     debtDismissed = '';
     debtDialogPid = null;
   } else if ($('modal-debt').open) fillDebt();
-  const debtBlocked = $('modal-pass').open || $('modal-card').open || $('modal-auction').open || $('modal-trade-in').open;
+  const debtBlocked = ['modal-pass', 'modal-card', 'modal-auction', 'modal-trade', 'modal-trade-in'].some(id => $(id).open);
   if (token && token !== debtDismissed && !$('modal-debt').open && !debtBlocked && cur.status === 'playing') openDebt(false);
 
   if (handoff) {
@@ -596,6 +611,7 @@ function renderTurn() {
   field.textContent = position === 10 && cur.jailed[active] !== undefined ? 'Gefängnis' : (E.S[position]?.name || '');
   field.classList.toggle('hidden', !E.S[position]);
   buttons.forEach(id => $(id).disabled = busy || (id === 'btn-buy' && purchase && funds < purchase.price));
+  for (const id of ['btn-send-trade', 'btn-accept-trade', 'btn-decline-trade', 'btn-trade-in-cancel']) $(id).disabled = busy;
   document.querySelectorAll('#debt-props button, #manage-list button, #btn-debt-trade, #btn-debt-bankrupt, #btn-debt-yes').forEach(button => {
     button.disabled = busy;
   });
@@ -744,8 +760,13 @@ document.addEventListener('click', e => {
 // ---------- Handel ----------
 function renderTradeModal() {
   const sel = $('trade-to');
-  const others = cur.order.filter(pid => pid !== myPid && !cur.out[pid]);
-  sel.innerHTML = others.map(pid => `<option value="${pid}">${esc((cur.players[pid] || {}).name)}</option>`).join('');
+  const others = cur.order.filter(pid => pid !== myPid && !cur.out[pid] && cur.players[pid]?.connected !== false);
+  if (!others.length) {
+    toast('Kein Handelspartner verfügbar.');
+    return;
+  }
+  tradeDraftPid = myPid;
+  sel.replaceChildren(...others.map(pid => new Option(cur.players[pid]?.name || 'Mitspieler', pid)));
   renderTradeProps();
   sel.onchange = renderTradeProps;
   $('trade-give-money').value = 0;
@@ -759,7 +780,7 @@ function renderTradeProps() {
   const to = $('trade-to').value;
   $('trade-take-card').checked = false;
   const mkList = (pid, container) => {
-    const list = ownedIds(pid).filter(i => !cur.props[i].houses && !cur.props[i].mortgaged);
+    const list = ownedIds(pid).filter(i => !cur.props[i].mortgaged && E.canTradeProperty(cur, pid, i));
     $(container).innerHTML = list.length
       ? list.map(i => `<label class="trade-prop"><input type="checkbox" value="${i}"><span class="chip" style="background:${E.S[i].group ? E.GROUP_CSS[E.S[i].group] : '#888'}"></span>${esc(E.S[i].name)}</label>`).join('')
       : '<div class="hint">keine tauschbaren Grundstücke</div>';
@@ -772,16 +793,16 @@ function checkedProps(id) {
   return [...$(id).querySelectorAll('input:checked')].map(c => parseInt(c.value, 10));
 }
 function renderTradeIn(tr) {
-  const from = esc((cur.players[tr.from] || {}).name);
-  const to = esc((cur.players[tr.to] || {}).name);
+  const from = esc(cur.players?.[tr.from]?.name || 'Mitspieler');
+  const to = esc(cur.players?.[tr.to]?.name || 'Mitspieler');
   const offer = (properties, money, card) => [
-    ...(properties || []).map(i => esc(E.S[i].name)),
+    ...(Array.isArray(properties) ? properties.map(i => esc(E.S[i]?.name || 'Unbekanntes Grundstück')) : []),
     ...(money ? [fmt(money)] : []),
     ...(card ? ['Gefängnisfrei-Karte'] : [])
   ].join(', ') || 'Nichts';
   const mine = tr.to === myPid;
   const own = tr.from === myPid;
-  if (!mine && !own && dismissedTradeKey === JSON.stringify(tr)) return;
+  if (!mine && !own && dismissedTradeKey === tradeKey(tr)) return;
   $('trade-in-body').innerHTML = `
     <p>${mine ? `<b>${from}</b> bietet <b>dir</b>:` : own ? `Dein Angebot an <b>${to}</b>:` : `<b>${from}</b> bietet <b>${to}</b>:`}</p>
     <p><strong>${mine ? 'Du bekommst' : from + ' gibt'}</strong><br>${offer(tr.give, tr.giveMoney, tr.giveCard)}</p>
@@ -794,6 +815,12 @@ function renderTradeIn(tr) {
   $('btn-trade-spect-close').classList.toggle('hidden', mine || own);
   show('modal-trade-in');
   $('btn-trade-leave').classList.toggle('hidden', local);
+}
+function tradeKey(tr) {
+  return tr?.id ?? JSON.stringify(tr);
+}
+function respondToTrade(t) {
+  if (cur?.trade) sendAction(cur.trade.id === undefined ? { t } : { t, tradeId: cur.trade.id });
 }
 
 // ---------- Effekt-Animationen ----------
@@ -862,11 +889,8 @@ function playFx(fx) {
     setTimeout(() => bumpMoney(fx.to, true), 900);
   } else if (fx.k === 'trade') {
     const a = anchorOf(fx.from), b = anchorOf(fx.to);
-    (fx.give || []).forEach((i, k) => {
-      const el = flyEl('deed', a, b, k * 140);
-      void el;
-    });
-    (fx.take || []).forEach((i, k) => flyEl('deed', b, a, k * 140));
+    if (Array.isArray(fx.give)) fx.give.forEach((i, k) => flyEl('deed', a, b, k * 140));
+    if (Array.isArray(fx.take)) fx.take.forEach((i, k) => flyEl('deed', b, a, k * 140));
     if (fx.giveMoney) for (let i = 0; i < 3; i++) flyEl('bill', a, b, 200 + i * 130);
     if (fx.takeMoney) for (let i = 0; i < 3; i++) flyEl('bill', b, a, 200 + i * 130);
     if (fx.giveCard) flyEl('jcard', a, b, 400);
@@ -957,6 +981,8 @@ function leaveRoom(silent = false) {
   isHost = false; connected = false; local = false; disconnect = null; pendingAction = null; round = null;
   isAnimating = false;
   clearTimeout(afterRoll);
+  clearTimeout(pendingCardTimer);
+  dismissedTradeKey = null;
   visuals.reset();
   document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
   history.replaceState(null, '', location.pathname);
@@ -965,12 +991,14 @@ function leaveRoom(silent = false) {
     fb.runTransaction(ref, room => {
       const player = room?.players?.[pid];
       if (!player) return;
-      if (room.props || room.status === 'playing') E.normalizeState(room);
       if (room.status === 'lobby') {
         delete room.players[pid];
         if (!Object.keys(room.players).length) return null;
         if (room.hostId === pid) room.hostId = connectedPlayers(room)[0] || Object.keys(room.players)[0];
-      } else player.connected = false;
+      } else {
+        player.connected = false;
+        E.expireTrade(room);
+      }
       return room;
     }, { applyLocally: false }).then(() => presence?.cancel()).catch(() => {});
   }
@@ -1068,12 +1096,18 @@ function init() {
   $('btn-debt-yes').onclick = () => sendAction({ t: 'bankrupt' });
   $('btn-debt-no').onclick = () => openDebt(false);
   $('btn-debt-close').onclick = () => { debtDismissed = debtToken(); hide('modal-debt'); };
-  $('btn-debt-trade').onclick = () => { debtDismissed = debtToken(); hide('modal-debt'); renderTradeModal(); };
+  $('btn-debt-trade').onclick = () => {
+    renderTradeModal();
+    if ($('modal-trade').open) {
+      debtDismissed = debtToken();
+      hide('modal-debt');
+    }
+  };
   $('modal-debt').addEventListener('close', () => { if (!$('modal-debt').open) debtDismissed = debtDismissed || debtToken(); });
   $('btn-bid').onclick = () => { if (cur && cur.auction) sendAction({ t: 'bid', amount: cur.auction.high + bidAdd }); };
   $('btn-pass-auction').onclick = () => sendAction({ t: 'pass' });
   $('btn-trade').onclick = renderTradeModal;
-  $('btn-trade-cancel').onclick = () => sendAction({ t: 'cancel' });
+  $('btn-trade-cancel').onclick = () => respondToTrade('cancel');
   $('btn-manage').onclick = () => {
     if (cur?.mustRaise?.[myPid] !== undefined) { debtDismissed = ''; openDebt(false); return; }
     renderManage();
@@ -1090,24 +1124,25 @@ function init() {
   $('btn-send-trade').onclick = () => {
     const to = $('trade-to').value;
     if (!to) return;
+    const giveMoney = $('trade-give-money'), takeMoney = $('trade-take-money');
+    if (!giveMoney.reportValidity() || !takeMoney.reportValidity()) return;
     const offer = {
       t: 'trade', to,
       give: checkedProps('trade-give'), take: checkedProps('trade-take'),
-      giveMoney: parseInt($('trade-give-money').value, 10) || 0,
-      takeMoney: parseInt($('trade-take-money').value, 10) || 0,
+      giveMoney: Number(giveMoney.value),
+      takeMoney: Number(takeMoney.value),
       giveCard: $('trade-give-card').checked, takeCard: $('trade-take-card').checked,
     };
     if (!offer.give.length && !offer.take.length && !offer.giveMoney && !offer.takeMoney && !offer.giveCard && !offer.takeCard) {
       return toast('Wähle aus, was du geben oder bekommen möchtest.');
     }
-    hide('modal-trade');
     sendAction(offer);
   };
   $('btn-cancel-trade').onclick = () => hide('modal-trade');
-  $('btn-accept-trade').onclick = () => sendAction({ t: 'accept' });
-  $('btn-decline-trade').onclick = () => sendAction({ t: 'decline' });
-  $('btn-trade-in-cancel').onclick = () => sendAction({ t: 'cancel' });
-  $('btn-trade-spect-close').onclick = () => { dismissedTradeKey = JSON.stringify(cur?.trade); hide('modal-trade-in'); };
+  $('btn-accept-trade').onclick = () => respondToTrade('accept');
+  $('btn-decline-trade').onclick = () => respondToTrade('decline');
+  $('btn-trade-in-cancel').onclick = () => respondToTrade('cancel');
+  $('btn-trade-spect-close').onclick = () => { dismissedTradeKey = tradeKey(cur?.trade); hide('modal-trade-in'); };
   $('btn-card-close').onclick = () => { hide('modal-card'); if (cur?.order) renderGame(); };
   $('btn-deed-close').onclick = () => hide('modal-deed');
   $('token-pick').addEventListener('click', async e => {

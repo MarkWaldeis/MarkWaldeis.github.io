@@ -1,5 +1,5 @@
 'use strict';
-// Engine-Tests für Schulden, Hypothek, Gebäudeverkauf und Konkurs.
+// Engine-Tests für Schulden, Hypothek, Gebäudeverkauf, Konkurs und Handel.
 const assert = require('assert');
 const Mono = require('../mono-engine.js');
 
@@ -39,18 +39,22 @@ function fail(st, pid, a) {
 }
 // Wie ChildrenNode.val(): numerische Schlüssel werden zum Array, sobald max < 2n.
 function rtdbVal(obj) {
-  if (obj === null || typeof obj !== 'object') return obj;
+  if (obj === null) return undefined;
+  if (typeof obj !== 'object') return obj;
   const src = Array.isArray(obj) ? Object.assign({}, obj) : obj;
   const out = {};
   let n = 0, max = 0, allInt = true;
   for (const k of Object.keys(src)) {
     if (!Object.prototype.hasOwnProperty.call(src, k)) continue;
-    out[k] = rtdbVal(src[k]);
+    const value = rtdbVal(src[k]);
+    if (value === undefined) continue;
+    out[k] = value;
     n++;
     if (allInt && /^(0|[1-9]\d*)$/.test(k)) max = Math.max(max, Number(k));
     else allInt = false;
   }
-  if (allInt && n > 0 && max < 2 * n) {
+  if (!n) return undefined;
+  if (allInt && max < 2 * n) {
     const arr = [];
     for (const k of Object.keys(out)) arr[Number(k)] = out[k];
     return arr;
@@ -325,10 +329,157 @@ test('Handel deckt eine Schuld', () => {
   st.props[1] = { owner: b, houses: 0, mortgaged: false };
   st.phase = 'manage';
   act(st, a, { t: 'trade', to: b, give: [], take: [], giveMoney: 0, takeMoney: 40 });
-  act(st, b, { t: 'accept' });
+  act(st, b, { t: 'accept', tradeId: st.trade.id });
   assert.strictEqual(st.mustRaise[a], undefined);
   assert.strictEqual(st.money[a], 0);
   assert.strictEqual(st.money[b], 460);
+});
+
+function firebaseRoundtrip(value) {
+  return rtdbVal(JSON.parse(JSON.stringify(value, (key, item) => {
+    assert.notStrictEqual(item, undefined, 'Firebase lehnt undefined ab: ' + key);
+    return item;
+  })));
+}
+
+test('Firebase-Handel: reine Geld-, Karten- und einseitige Grundstücksangebote', () => {
+  const a = 'p0', b = 'p1';
+  for (const terms of [{ giveMoney: 10 }, { takeCard: true }, { give: [1] }]) {
+    let st = fresh(['Anna', 'Ben']);
+    st.props[1] = { owner: a, houses: 0, mortgaged: true };
+    st.jailCards[b] = 1;
+    act(st, a, firebaseRoundtrip({ t: 'trade', to: b, give: [], take: [], ...terms }));
+    st = firebaseRoundtrip(st);
+    assert.strictEqual(st.trade.take, undefined);
+    if (!terms.give) assert.strictEqual(st.trade.give, undefined);
+    act(st, b, { t: 'accept', tradeId: st.trade.id });
+    assert.strictEqual(st.trade, null);
+    assert.strictEqual(firebaseRoundtrip(st).fx.f1.k, 'trade');
+    assert.strictEqual(st.money[b], terms.giveMoney ? 1510 : 1500);
+    assert.strictEqual(st.jailCards[a], terms.takeCard ? 1 : 0);
+    assert.strictEqual(st.props[1].owner, terms.give ? b : a);
+    assert.strictEqual(st.props[1].mortgaged, true);
+  }
+});
+
+test('Nur beteiligte Spieler können genau das aktuelle Angebot abschließen', () => {
+  const a = 'p0', b = 'p1', c = 'p2';
+  const st = fresh(['Anna', 'Ben', 'Clara']);
+  st.phase = 'manage';
+  const offer = { t: 'trade', to: b, giveMoney: 30 };
+  act(st, a, offer);
+  const first = st.trade.id;
+  fail(st, a, offer);
+  fail(st, c, { t: 'decline', tradeId: first });
+  fail(st, a, { t: 'end' });
+  fail(st, a, { t: 'accept', tradeId: first });
+  fail(st, b, { t: 'cancel', tradeId: first });
+  act(st, b, { t: 'decline', tradeId: first });
+  act(st, a, offer);
+  const second = st.trade.id;
+  assert.notStrictEqual(first, second);
+  for (const t of ['accept', 'decline', 'cancel']) fail(st, t === 'cancel' ? a : b, { t, tradeId: first });
+  assert.strictEqual(st.trade.id, second);
+  act(st, a, { t: 'cancel', tradeId: second });
+  assert.strictEqual(st.money[b], 1500);
+  act(st, a, { t: 'end' });
+  act(st, b, { t: 'trade', to: a, giveMoney: 20 });
+  act(st, a, { t: 'accept', tradeId: st.trade.id });
+  assert.strictEqual(st.money[a], 1520);
+});
+
+test('Ungültige Angebote ändern nichts; veraltete Vermögenswerte beenden das Angebot', () => {
+  const a = 'p0', b = 'p1';
+  for (const disableAsset of [
+    st => { st.money[b] = 10; },
+    st => { delete st.props[1]; },
+    st => { st.props[1].owner = b; },
+    st => { st.jailCards[a] = 0; },
+    st => { st.props[3].houses = 1; },
+  ]) {
+    const st = fresh(['Anna', 'Ben']);
+    st.props[1] = { owner: a, houses: 0, mortgaged: false };
+    st.props[3] = { owner: a, houses: 0, mortgaged: false };
+    st.jailCards[a] = 1;
+    for (const terms of [{}, { give: 1, takeMoney: 20 }, { give: [1, 1] }, { give: ['1'] }, { give: [4] },
+      { giveMoney: -1 }, { giveMoney: 1.5 }, { giveMoney: Infinity }, { giveMoney: 1501 }, { giveCard: 'ja' }, { takeCard: true }]) {
+      fail(st, a, { t: 'trade', to: b, ...terms });
+      assert.strictEqual(st.trade, null);
+    }
+    act(st, a, { t: 'trade', to: b, give: [1], takeMoney: 20, giveCard: true });
+    disableAsset(st);
+    const assets = () => [st.money, st.props, st.jailCards, st.fx];
+    const before = structuredClone(assets());
+    assert.ok(act(st, b, { t: 'accept', tradeId: st.trade.id }).notice);
+    assert.strictEqual(st.trade, null);
+    assert.deepStrictEqual(assets(), before);
+    if (st.props[3].houses) fail(st, a, { t: 'trade', to: b, give: [1] });
+  }
+});
+
+test('Handel mit ausgeschiedenem oder getrenntem Spieler blockiert den Zug nicht', () => {
+  const a = 'p0', b = 'p1';
+  for (const unavailable of [st => { st.out[b] = true; }, st => { st.players[b].connected = false; }, st => { delete st.players[b]; }]) {
+    const st = fresh(['Anna', 'Ben', 'Clara']);
+    st.phase = 'manage';
+    act(st, a, { t: 'trade', to: b, giveMoney: 25 });
+    unavailable(st);
+    act(st, a, { t: 'end' });
+    assert.strictEqual(st.trade, null);
+    assert.strictEqual(st.money[a], 1500);
+  }
+});
+
+test('Handel außerhalb des eigenen Zugs lässt den ursprünglichen Gläubiger bestehen', () => {
+  const a = 'p0', b = 'p1', c = 'p2';
+  const st = fresh(['Anna', 'Ben', 'Clara'], [500, -100, 1500]);
+  st.mustRaise[b] = c;
+  act(st, b, { t: 'trade', to: a, takeMoney: 20 });
+  act(st, a, { t: 'accept', tradeId: st.trade.id });
+  assert.strictEqual(st.money[b], -80);
+  assert.strictEqual(st.mustRaise[b], c);
+  assert.strictEqual(st.order[st.turn], a);
+});
+
+test('1.000 reproduzierbare Handelsfälle mit Firebase-Roundtrip', () => {
+  let seed = 0x4d4f4e4f;
+  const pick = n => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32 * n | 0;
+  const a = 'p0', b = 'p1';
+  for (let i = 0; i < 1000; i++) {
+    let st = fresh(['Anna', 'Ben'], [pick(301) - 150, pick(301) - 150]);
+    for (const pid of [a, b]) st.jailCards[pid] = pick(3);
+    st.props[1] = { owner: a, houses: 0, mortgaged: !!pick(2) };
+    st.props[5] = { owner: b, houses: 0, mortgaged: !!pick(2) };
+    st.props[3] = { owner: a, houses: pick(4) === 0 ? 1 : 0, mortgaged: false };
+    const snapshot = () => [st.money, st.props, st.jailCards];
+    st = firebaseRoundtrip(st);
+    const before = structuredClone(snapshot());
+    const give = pick(2) ? [1] : [], take = pick(2) ? [5] : [];
+    const giveMoney = pick(2) ? pick(Math.max(0, st.money[a]) + 1) : 0;
+    const takeMoney = pick(2) ? pick(Math.max(0, st.money[b]) + 1) : 0;
+    const giveCard = !!(st.jailCards[a] && pick(2)), takeCard = !!(st.jailCards[b] && pick(2));
+    const valid = !(give.length && st.props[3].houses) &&
+      !!(give.length || take.length || giveMoney || takeMoney || giveCard || takeCard);
+    const offer = firebaseRoundtrip({ t: 'trade', to: b, give, take, giveMoney, takeMoney, giveCard, takeCard });
+    assert.strictEqual(Mono.applyAction(st, a, offer).ok, valid, 'Angebot ' + i);
+    if (!valid) {
+      assert.deepStrictEqual(snapshot(), before);
+      continue;
+    }
+    st = firebaseRoundtrip(st);
+    const t = ['accept', 'decline', 'cancel'][pick(3)];
+    act(st, t === 'cancel' ? a : b, { t, tradeId: st.trade.id });
+    assert.strictEqual(st.trade, null);
+    if (t === 'accept') {
+      assert.strictEqual(st.money[a], before[0][a] - giveMoney + takeMoney);
+      assert.strictEqual(st.money[b], before[0][b] + giveMoney - takeMoney);
+      assert.strictEqual(st.jailCards[a], before[2][a] - Number(giveCard) + Number(takeCard));
+      assert.strictEqual(st.jailCards[b], before[2][b] + Number(giveCard) - Number(takeCard));
+      assert.strictEqual(st.props[1].owner, give.length ? b : a);
+      assert.strictEqual(st.props[5].owner, take.length ? a : b);
+    } else assert.deepStrictEqual(snapshot(), before);
+    firebaseRoundtrip(st);
+  }
 });
 
 test('Firebase-Array mit Lücken wird geheilt und bleibt danach ein Objekt', () => {
